@@ -1,0 +1,50 @@
+{
+  "name": "fieldwork-careers",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --webpack -H 127.0.0.1 -p 3415",
+    "start": "next start -p 3415",
+    "build": "next build --webpack",
+    "worker": "node --import tsx src/worker.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "check": "tsc --noEmit",
+    "extension": "esbuild extension/content.ts --bundle --outfile=extension/content.js && esbuild extension/popup.ts --bundle --outfile=extension/popup.js",
+    "local": "bash scripts/local.sh",
+    "postinstall": "node scripts/init.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.0",
+    "@fontsource/fraunces": "^6.0.1",
+    "cheerio": "^1.2.0",
+    "docx": "^9.21.0",
+    "dotenv": "^18.0.10",
+    "drizzle-orm": "^0.45.4",
+    "ipaddr.js": "^2.5.0",
+    "jose": "^6.3.1",
+    "lucide-react": "^1.96.0",
+    "next": "^16.5.3",
+    "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.43.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "robots-parser": "^3.1.2",
+    "tsx": "^4.23.16",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@embedded-postgres/linux-x64": "^18.7.0-beta.19",
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^22.20.8",
+    "@types/pdfkit": "^0.17.7",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  }
+}

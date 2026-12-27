@@ -1,0 +1,10 @@
+{
+  "accent": "Forest",
+  "density": "Comfortable",
+  "heading": "Today’s overview",
+  "showEvents": true,
+  "showChecklist": true,
+  "sort": "Best match",
+  "deadlineDays": 7,
+  "panels": []
+}

@@ -1,0 +1,37 @@
+name: fieldwork
+x-app: &app
+  build: .
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://fieldwork:${POSTGRES_PASSWORD:?Set an alphanumeric database password}@postgres:5432/fieldwork
+    CONTAINER: "1"
+    APP_KEY: ${APP_KEY:?Set a random 32-byte hex key}
+  depends_on:
+    postgres:
+      condition: service_healthy
+  volumes:
+    - ./src/lib/personal.ts:/opt/fieldwork/src/lib/personal.ts:ro
+services:
+  postgres:
+    image: postgres:18-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fieldwork
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U fieldwork"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+  web:
+    <<: *app
+    ports:
+      - "127.0.0.1:3415:3415"
+  worker:
+    <<: *app
+    command: ["node","--import","tsx","src/worker.ts"]
+volumes:
+  data:

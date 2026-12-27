@@ -1,0 +1,68 @@
+import { cookies } from "next/headers";
+import { open, origin, check, preview, seal, type Identity } from "./db";
+export const cookieOptions = () => ({
+  secure: origin().startsWith("https://"),
+  path: "/",
+  httpOnly: true,
+  sameSite: "lax" as const,
+  maxAge: 43200,
+});
+export async function session() {
+  const jar = await cookies();
+  try {
+    return open<Identity>(jar.get("fieldwork")!.value, "session");
+  } catch {
+    return null;
+  }
+}
+export function checkPost(req: Request) {
+  check(
+    req.headers.get("origin") === origin() &&
+      req.headers.get("content-type")?.startsWith("application/json"),
+  );
+}
+export const tenant = "9188040d-6c67-4c5b-b112-36a304b66dad";
+export function provider(name: string) {
+  const g = name === "google";
+  check(g || name === "microsoft");
+  const key = g ? "GOOGLE" : "MS";
+  return {
+    google: g,
+    client_id: process.env[key + "_ID"] || "",
+    client_secret: process.env[key + "_SECRET"] || "",
+    redirect_uri: origin() + "/api/auth/" + name,
+    base: g
+      ? "https://accounts.google.com/o/oauth2/v2/auth"
+      : "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
+    token: g
+      ? "https://oauth2.googleapis.com/token"
+      : "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+  };
+}
+export async function tokenRequest(
+  name: string,
+  fields: Record<string, string>,
+) {
+  const { client_id, client_secret, token } = provider(name);
+  const r = await fetch(token, {
+    method: "POST",
+    body: new URLSearchParams({ client_id, client_secret, ...fields }),
+    signal: AbortSignal.timeout(12000),
+  });
+  check(r.ok, "Reconnect your account");
+  return r.json();
+}
+export async function outlook(refresh: string) {
+  check(!preview());
+  const data = await tokenRequest("microsoft", {
+    grant_type: "refresh_token",
+    refresh_token: refresh,
+  });
+  return {
+    bearer: data.access_token as string,
+    refresh: (data.refresh_token as string) || refresh,
+  };
+}
+export async function login(u: Identity) {
+  (await cookies()).set("fieldwork", seal(u, "session"), cookieOptions());
+}

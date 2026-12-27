@@ -1,0 +1,12 @@
+.git
+.local
+.next
+.env*
+node_modules
+src/lib/personal.ts
+*.tsbuildinfo
+*.log
+*.pdf
+*.docx
+*.zip
+next-env.d.ts

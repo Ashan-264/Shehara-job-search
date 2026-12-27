@@ -1,0 +1,15 @@
+node_modules
+.next
+.env*
+!.env.example
+.local
+*.tsbuildinfo
+next-env.d.ts
+*.log
+src/lib/personal.ts
+*.pdf
+*.docx
+*.zip
+
+.release-*
+*.pending
