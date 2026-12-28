@@ -53,12 +53,21 @@ export async function completion(
     },
   );
   check(r.ok, "AI unavailable or quota exhausted");
-  const text = (await r.json()).result.response;
-  try {
-    return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-  } catch {
-    throw Error("Invalid AI response");
+  return parseModelOutput((await r.json()).result?.response);
+}
+
+// Workers AI can return either an object or text containing the object.
+// The calling workflow still validates the fields against its own schema.
+export function parseModelOutput(raw: unknown): Record<string, unknown> {
+  let value = raw;
+  if (typeof raw === "string") {
+    try {
+      value = JSON.parse(raw.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ""));
+    } catch {
+      throw Error("Invalid AI response");
+    }
   }
+  return z.record(z.string(), z.unknown()).parse(value);
 }
 export async function refine(j: Job) {
   const redact = (s: string) =>

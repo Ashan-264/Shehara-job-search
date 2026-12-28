@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseModelOutput } from "../src/lib/ai";
 import {
   assess,
   review,
@@ -31,6 +32,16 @@ import { publicURL, parseJob, parseEvents } from "../src/lib/discovery";
 import { preference, compile } from "../src/lib/upgrades";
 import { file } from "../src/lib/files";
 import { readFileSync } from "node:fs";
+test("accepts structured Workers AI output and JSON text", () => {
+  const result = { ready: true };
+  const json = JSON.stringify(result);
+  for (const value of [result, json, "```json\n" + json + "\n```"]) {
+    assert.deepEqual(parseModelOutput(value), result);
+  }
+  for (const value of [null, undefined, ["text"], "[]", "no json"]) {
+    assert.throws(() => parseModelOutput(value));
+  }
+});
 test("sponsorship phrases and 100 combinations of surrounding text", () => {
   const phrases = [
     "Visa sponsorship available.",
