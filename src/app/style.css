@@ -1103,3 +1103,41 @@ code {
     font-size: 30px;
   }
 }
+.full-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  border-radius: 15px;
+  padding: 17px 20px;
+  background: white;
+  border: 1px solid var(--line);
+}
+.full-search p {
+  font-size: 13px;
+  margin-top: 2px;
+}
+.full-search button {
+  flex: none;
+}
+.jobInfo .quote.unconfirmed,
+.proof.unconfirmed {
+  color: #7b551e;
+}
+.jobInfo .quote.unavailable,
+.proof.unavailable {
+  color: #994734;
+}
+.toolbar select {
+  max-width: 100%;
+}
+@media (max-width: 640px) {
+  .full-search {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 15px;
+  }
+  .tabs button {
+    padding: 8px;
+  }
+}

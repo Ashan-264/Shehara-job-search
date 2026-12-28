@@ -1,23 +1,30 @@
 import { cookies } from "next/headers";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { open, origin, check, preview, seal, type Identity } from "./db";
-export function adminKeyEnabled() {
+function configured(hash?: string) {
   return (
     !preview() &&
     origin().startsWith("https://") &&
-    /^[0-9a-f]{64}$/.test(process.env.HOSTED_ADMIN_HASH || "")
+    /^[0-9a-f]{64}$/.test(hash || "")
   );
 }
-export function validAdminKey(pass: unknown) {
+export function hostedKeyEnabled() {
   return (
-    adminKeyEnabled() &&
-    typeof pass === "string" &&
-    /^[A-Za-z0-9_-]{43}$/.test(pass) &&
-    timingSafeEqual(
-      createHash("sha256").update(pass).digest(),
-      Buffer.from(process.env.HOSTED_ADMIN_HASH!, "hex"),
-    )
+    configured(process.env.HOSTED_ADMIN_HASH) ||
+    configured(process.env.HOSTED_CANDIDATE_HASH)
   );
+}
+// The server alone maps a key to an account. Reject ambiguous configuration.
+export function hostedKeyRole(pass: unknown) {
+  if (typeof pass !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(pass))
+    return null;
+  const digest = createHash("sha256").update(pass).digest();
+  const matches = (hash?: string) =>
+    configured(hash) && timingSafeEqual(digest, Buffer.from(hash!, "hex"));
+  const admin = matches(process.env.HOSTED_ADMIN_HASH);
+  const candidate = matches(process.env.HOSTED_CANDIDATE_HASH);
+  if (admin === candidate) return null;
+  return admin ? "admin" : "candidate";
 }
 export const cookieOptions = () => ({
   secure: origin().startsWith("https://"),

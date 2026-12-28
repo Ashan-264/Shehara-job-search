@@ -19,6 +19,8 @@ import {
   draft,
   today,
   assess,
+  scanStatus,
+  sponsorStatus,
   stages,
   jobLabel,
   type State,
@@ -93,7 +95,12 @@ export function valid(s: State, j: Job, m: Member) {
     s.profile.verified && s.profile.expiry > today() && s.profile.rights,
     "Confirm current work conditions and expiry",
   );
-  check(assess(j).quote === j.quote, "Recheck sponsorship");
+  const assessment = assess(j);
+  check(
+    assessment.quote === j.quote &&
+      assessment.sponsorStatus === sponsorStatus(j),
+    "Recheck sponsorship",
+  );
   check(!review(j).issues.length, "Resolve quality warnings");
   check(
     !s.jobs.some((x) => x.id !== j.id && x.sent && same(x, j)),
@@ -191,6 +198,7 @@ export function change(s: State, m: Member, c: Cmd) {
   check(canEdit(m));
   if (op === "scan") {
     check(!c.practice);
+    if (scanStatus(s) !== "Idle") return;
     s.scanRequested = true;
     return;
   }

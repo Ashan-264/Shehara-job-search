@@ -9,11 +9,11 @@ const terms = [
   '"town planner" "visa sponsorship" Australia jobs',
   '"statutory planner" "sponsorship" jobs Australia',
   '"urban planner" "visa sponsorship" Australia careers',
-  '"development assessment planner" jobs Australia sponsorship',
-  '"planning officer" "town planning" visa sponsorship Australia',
-  '"strategic planner" "town planning" sponsorship Australia careers',
-  'intitle:"town planner" jobs Australia "482" OR "visa sponsorship"',
-  '"town planning" "employer sponsorship" planner Australia jobs',
+  '"development assessment planner" Australia council applications close',
+  '"planning officer" "town planning" careers Australia council',
+  '"strategic planner" "town planning" Australia careers apply',
+  'intitle:"town planner" graduate OR junior Australia jobs apply',
+  '"graduate planner" "town planning" jobs Australia consultancy',
 ];
 
 // Manual and dry runs cannot borrow the remaining morning allowance.

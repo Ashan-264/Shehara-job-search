@@ -19,13 +19,21 @@ Open `.local/open.html` in your browser and follow the link to http://127.0.0.1:
 
 Preview uses its own encrypted workspace and a single local test identity. It cannot send Outlook mail. Account edits in preview are for testing. Live accounts must be configured separately.
 
+## Using Fieldwork
+
+The first sign-in on each browser opens a guided tour for that member. Use **Topics** to jump to a section or **Skip tour** to enter immediately. The examples are simulated. Select **Take tour** in the top bar (the question mark on mobile) to replay it. Clearing site storage resets this choice.
+
+Select **Run full search** on Overview or Job feed to queue a scan of the configured job sources, watched employers and event calendars. The button is available to editors and approvers outside practice mode. The local worker must be running. In shared mode it may take up to 30 minutes to pick up a request. This saves drafts and event leads without submitting applications or registering for events.
+
+**Job feed → Daily picks** targets 20 Australian town planning opportunities per Melbourne day. Best match prioritises explicit sponsorship offers, then unconfirmed roles and finally ads ruling sponsorship out. Within each group, graduate and junior jobs rank above senior roles. Newly discovered listings fill the shortlist first. When fewer than 20 are found, earlier matches with an open deadline or a recent undated listing can appear with the original discovery date. The count of new jobs excludes those earlier matches. **Active** shows all open matches. Check eligibility, closing dates and sponsorship directly with the employer. The search cannot guarantee a minimum number of real openings.
+
 ## Application workflow
 
 - Open **Job feed** or import an original listing by URL or pasted text. Include an Australian location, the job title, employer and the unmodified advertisement. Check the closing date. Matching is conservative and can miss valid ads or misunderstand wording. Verify the source before applying.
 - **Review queue** provides an editable résumé, cover letter, criteria, work samples, screening answers, email and check results. Compare the fit score to the actual role requirements. Scores do not predict interviews or verify visa eligibility.
 - **Profile & portfolio** provides three résumé exports and a project portfolio. Rebuild existing drafts after changing the profile. Edits invalidate approvals. Store only material the candidate is authorised to use.
 - **Applications** supports manual outcome tracking, follow-up prompts and mock interview practice. An Accepted status means Microsoft or Nylas acknowledged the request. Check Sent Items for delivery issues. Check receipt means the result was uncertain. Do not retry until you verify the mailbox. The app does not read replies.
-- **Networking** lists upcoming Melbourne or Victorian online events found on the PIA calendar. Save events, export calendar files and record contacts. Additional organisers can be added as individual events. Distances are user-entered.
+- **Networking** lists upcoming Melbourne or Victorian online events from PIA, VPELA and UDIA Victoria. Save events, export calendar files and record contacts. Additional organisers can be added as individual events. Distances are user-entered.
 - **Insights** separates early results from applications at least 28 days old. Compare groups with sufficient volume before changing strategy.
 
 ## Private setup
@@ -51,10 +59,10 @@ The worker schedules 31 consecutive mornings at **6 am Australia/Melbourne** usi
 
 Keep the computer awake and connected for on-time scans. If the worker starts later on a scheduled day it catches up that morning’s scan once. It skips earlier missed days. The local launcher supervises the web app and worker together. A service manager can restart the launcher if either exits.
 
-- `node --import tsx src/worker.ts --dry-run` checks live sources and generates draft previews in memory. It records API usage but does not modify the feed, queue, calendar, schedule or applications. It skips AI writing and cannot send mail.
+- `node --import tsx src/worker.ts --dry-run` checks live sources and generates draft previews in memory. Add `--preview-links` for an optional summary with up to 20 job and 20 event links. Keep this output private. It records API usage but does not modify the feed, queue, calendar, schedule or applications. It skips AI writing and cannot send mail.
 - `node --import tsx src/worker.ts --once` runs a manual scan and saves any new matches. The app's manual refresh uses the same search pipeline.
 
-The included adapters cover Planning Jobs, PIA event cards and selected SmartRecruiters public postings. Employers accepts permitted public career page URLs, or JSON listings from api.lever.co, api.ashbyhq.com and boards-api.greenhouse.io. Check publisher terms before use. The importer does not log in to job boards, defeat access controls or guarantee exhaustive coverage. If a site blocks extraction, paste an authorised copy. Empty feed days are normal.
+The included adapters cover Australian council job directories, planning recruitment listings, selected SmartRecruiters employers, PIA, VPELA and UDIA Victoria. Employers accepts permitted public career page URLs, or JSON listings from api.lever.co, api.ashbyhq.com and boards-api.greenhouse.io. Check publisher terms before use. The importer does not log in to job boards, defeat access controls or guarantee exhaustive coverage. If a site blocks extraction, paste an authorised copy. Empty feed days are normal.
 
 SERPAPI_KEY enables [Australian Google Search through SerpApi](https://serpapi.com/search-api). The dedicated Google Jobs engine does not accept the Australian country code. Fieldwork checks eligible original pages for explicit sponsorship and ignores claims in result snippets. It also checks any structured listings returned with the results. Confirm the original advertisement, deadline and work conditions before approval.
 
@@ -62,7 +70,7 @@ The schedule reserves eight distinct queries per morning, up to 248 searches. Ma
 
 Open **Settings → Scan history → Latest scan breakdown** to see per-source results, excluded links and rejection reasons. The single-run command prints the breakdown too. Page failures can include unavailable listings, publisher restrictions or an unreadable site policy. One inaccessible source does not block the others.
 
-BRAVE_KEY enables four additional searches per scan, capped at 25 queries per Melbourne day. Search results are transient. CF_ACCOUNT and CF_TOKEN enable optional Workers AI writing and independent review after candidate consent. AI_DAILY_LIMIT defaults to 12 requests. CF_UPGRADES=1 separately allows unsupported suggestion text to be sent to Workers AI to match supported settings. Avoid personal information in suggestions. Leave keys unset for local templates and no paid provider calls. Request limits are not billing guarantees. Enforce free-tier limits with each provider.
+BRAVE_KEY enables up to four additional searches per scan, capped at 25 queries per Melbourne day. While the scheduled run is pending, manual and dry runs reserve its four queries. Search results are transient. CF_ACCOUNT and CF_TOKEN enable optional Workers AI writing and independent review after candidate consent. AI_DAILY_LIMIT defaults to 12 requests. CF_UPGRADES=1 separately allows unsupported suggestion text to be sent to Workers AI to match supported settings. Avoid personal information in suggestions. Leave keys unset for local templates and no paid provider calls. Request limits are not billing guarantees. Enforce free-tier limits with each provider.
 
 ## In-app releases
 
@@ -77,7 +85,7 @@ Deploy the GitHub project as Next.js on Node 22. The production web app and the 
 - Connect a hosted PostgreSQL database to Production only. Set DATABASE_URL in Vercel and WORKSPACE_DATABASE_URL locally to the hosted connection with TLS verification. Keep the local DATABASE_URL pointing at loopback. Use the same random 32-byte hexadecimal WORKSPACE_KEY on both sides and independent APP_KEY values for sessions. Back up these keys securely. Set the exact HTTPS APP_ORIGIN for production. Never transfer PREVIEW_KEY to a hosted environment.
 - To import an existing local preview, use `node --env-file=.env --import tsx scripts/share-workspace.ts` before restarting the worker. The import requires a separate empty destination, refuses to transfer mailbox credentials and verifies that the encrypted record round-trips. Set WORKSPACE_KEY only when using the shared database.
 - Private builds use FIELDWORK_PROFILE, a server-only base64 gzip JSON profile containing the candidate fields from the private module plus résumé templates for each track. The eight versions use a bitmask for phone, LinkedIn and notes, with placeholders `{{phone}}`, `{{linkedin}}` and `{{notes}}`. Keep this value in production secrets only. Production with a shared key fails closed without the profile.
-- Optional HTTPS administrator sign-in accepts a separate randomly generated 32-byte base64url access key. Store its SHA-256 hex digest as HOSTED_ADMIN_HASH. Protect the original like a password. This account has no mailbox grant. Keep ENABLE_SEND off until the candidate completes the live setup.
+- Optional HTTPS sign-in supports separate administrator and candidate access keys. For each, generate a distinct random 32-byte base64url key. Set only its SHA-256 hex digest in HOSTED_ADMIN_HASH or HOSTED_CANDIDATE_HASH on the server. An access key grants the permissions of its account. Never commit or post a key or launcher. Replace the corresponding digest and redeploy to rotate a key. Existing sessions last up to 12 hours. Protect the original like a password. This account has no mailbox grant. Keep ENABLE_SEND off until the candidate completes the live setup.
 - Scheduled searches continue locally at 6 am Melbourne time. In shared mode the worker checks for manual requests every 30 minutes to allow the hosted database to sleep. The local service needs to be online to search. Release suggestions remain available on Vercel. Production releases come from GitHub. The in-app test runner updates the local app only.
 
 ## Deployment and testing

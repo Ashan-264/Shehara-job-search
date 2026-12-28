@@ -80,6 +80,7 @@ export type Job = Vacancy & {
   id: string;
   found: string;
   quote: string;
+  sponsorStatus?: "offered" | "unconfirmed" | "unavailable";
   score: number;
   track: string;
   matched: string[];
@@ -157,6 +158,7 @@ export type State = {
   };
   jobSearches?: number[];
   scanRequested: boolean;
+  scanStarted?: number;
   token?: string;
   nylas?: {
     grantId: string;
@@ -171,6 +173,59 @@ export type State = {
   searchProviders?: { serp: boolean; brave: boolean };
 };
 export const canEdit = (m: Member) => m.active && m.role !== "Viewer";
+export const dailyTarget = 20;
+// Older records were only accepted with a positive sponsorship quote.
+export function sponsorStatus(j: Pick<Job, "quote" | "sponsorStatus">) {
+  return j.sponsorStatus ?? (j.quote ? "offered" : "unconfirmed");
+}
+export const sponsorLabels = {
+  offered: "Sponsorship offered or considered",
+  unconfirmed: "Sponsorship unconfirmed",
+  unavailable: "No sponsorship offered",
+};
+export function rankJobs(a: Job, b: Job) {
+  const ranks = { offered: 0, unconfirmed: 1, unavailable: 2 };
+  const seniority = (j: Job) =>
+    /\b(senior|principal|manager|lead|director)\b/i.test(j.title)
+      ? 2
+      : /\b(graduate|junior|assistant|cadet|entry.level)\b/i.test(j.title)
+        ? 0
+        : 1;
+  return (
+    ranks[sponsorStatus(a)] - ranks[sponsorStatus(b)] ||
+    seniority(a) - seniority(b) ||
+    b.score - a.score ||
+    b.found.localeCompare(a.found)
+  );
+}
+export function dailyPicks(jobs: Job[], day = today()) {
+  const open = jobs.filter(
+    (j) =>
+      !j.sent &&
+      j.stage !== "Dismissed" &&
+      (j.deadline
+        ? j.deadline >= day
+        : (j.posted || j.found) >= later(-30, day)),
+  );
+  const fresh = open.filter((j) => j.found === day).sort(rankJobs);
+  const earlier = open.filter((j) => j.found < day).sort(rankJobs);
+  return {
+    fresh,
+    picks: [...fresh, ...earlier].slice(0, dailyTarget).sort(rankJobs),
+  };
+}
+export function scanStatus(
+  s: Pick<State, "scanStarted" | "scanRequested" | "discovery">,
+  now = Date.now(),
+) {
+  if (
+    [s.scanStarted, s.discovery?.claimedAt].some(
+      (start) => start && now - start < 1_600_000,
+    )
+  )
+    return "Running";
+  return s.scanRequested ? "Queued" : "Idle";
+}
 export type Bio = {
   candidate: string;
   admin: string;

@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { parseModelOutput } from "../src/lib/ai";
 import {
   assess,
+  dailyPicks,
+  scanStatus,
+  sponsorStatus,
   review,
   same,
   admin,
@@ -28,7 +31,14 @@ import {
   save,
   deployer,
 } from "../src/lib/actions";
-import { publicURL, parseJob, parseEvents } from "../src/lib/discovery";
+import { tourTopics } from "../src/lib/tour";
+import {
+  publicURL,
+  parseJob,
+  parseEvents,
+  councilLinks,
+  victoriaEvents,
+} from "../src/lib/discovery";
 import { preference, compile } from "../src/lib/upgrades";
 import { file } from "../src/lib/files";
 import { readFileSync } from "node:fs";
@@ -79,7 +89,6 @@ test("role and location gates, deadlines, duplicate imports", () => {
     { location: "London, UK" },
     { deadline: later(-2) },
     { title: "Financial Planning Officer" },
-    { description: "Town planning job. No sponsorship." },
   ])
     assert.throws(() => assess({ ...j, ...v }));
   assert.ok(same(j, { ...j, url: j.url + "?utm_source=thing" }));
@@ -200,6 +209,7 @@ import {
 } from "../src/lib/job-search";
 import {
   newSchedule,
+  braveLimit,
   claimMorning,
   finishMorning,
   hasEnded,
@@ -217,7 +227,7 @@ import {
 import { approvedDelivery } from "../src/lib/delivery";
 import { draft } from "../src/lib/model";
 
-test("Google Jobs requires a usable application link and passes all listings through the sponsorship gate", () => {
+test("Google Jobs needs an application link and distinguishes sponsorship status", () => {
   const row = {
     title: "Graduate Town Planner",
     company_name: "Banksia",
@@ -247,7 +257,7 @@ test("Google Jobs requires a usable application link and passes all listings thr
   const ready = draft(jobs[0], practiceState().profile);
   assert.equal(ready.stage, "Draft");
   assert.match(ready.docs.letter, /Banksia/);
-  assert.throws(() => assess(jobs[1]), /sponsorship/);
+  assert.equal(assess(jobs[1]).sponsorStatus, "unavailable");
   assert.deepEqual(
     googleJobs({ error: "Google hasn't returned any results for this query." }),
     [],
@@ -493,27 +503,38 @@ test("Nylas checks the owner and grant, sends only the approved payload and hand
 });
 
 import { createHash, randomBytes } from "node:crypto";
-import { validAdminKey } from "../src/lib/auth";
+import { hostedKeyRole } from "../src/lib/auth";
 import { open, seal } from "../src/lib/db";
 import { candidateProfile } from "../src/lib/hosted-profile";
-test("hosted administrator access requires a separate strong key and HTTPS", (t) => {
+test("hosted keys are scoped to unique accounts and require HTTPS", (t) => {
   const env = process.env;
   const key = randomBytes(32).toString("base64url");
+  const candidateKey = randomBytes(32).toString("base64url");
   process.env = {
     ...env,
     APP_ORIGIN: "https://example.org",
     LOCAL_PREVIEW: "0",
     HOSTED_ADMIN_HASH: createHash("sha256").update(key).digest("hex"),
+    HOSTED_CANDIDATE_HASH: createHash("sha256")
+      .update(candidateKey)
+      .digest("hex"),
   };
   t.after(() => {
     process.env = env;
   });
-  assert.ok(validAdminKey(key));
-  assert.ok(!validAdminKey(randomBytes(32).toString("base64url")));
-  assert.ok(!validAdminKey(""));
-  assert.ok(!validAdminKey({}));
+  assert.equal(hostedKeyRole(key), "admin");
+  assert.equal(hostedKeyRole(candidateKey), "candidate");
+  process.env.HOSTED_CANDIDATE_HASH = process.env.HOSTED_ADMIN_HASH;
+  assert.equal(hostedKeyRole(key), null);
+  process.env.HOSTED_CANDIDATE_HASH = createHash("sha256")
+    .update(candidateKey)
+    .digest("hex");
+  assert.ok(!hostedKeyRole(randomBytes(32).toString("base64url")));
+  assert.ok(!hostedKeyRole(""));
+  assert.ok(!hostedKeyRole({}));
   process.env.APP_ORIGIN = "http://127.0.0.1:3415";
-  assert.ok(!validAdminKey(key));
+  assert.ok(!hostedKeyRole(key));
+  assert.ok(!hostedKeyRole(candidateKey));
 });
 
 test("shared workspace and session encryption keys are independent", (t) => {
@@ -536,4 +557,215 @@ test("shared workspace and session encryption keys are independent", (t) => {
   assert.throws(() => open(payload, "shared"));
   delete process.env.FIELDWORK_PROFILE;
   assert.throws(() => candidateProfile(), /profile is missing/);
+});
+
+test("tour respects membership, mailbox availability and release environment", () => {
+  const s = practiceState();
+  const [admin, candidate, other] = s.members;
+  const adminView = snapshot(s, admin);
+  const topics = tourTopics({ ...adminView, hosted: true });
+  assert.ok(topics.some((t) => t.id === "accounts"));
+  assert.match(topics.at(-1)!.steps[2], /GitHub/);
+  assert.equal(new Set(topics.map((t) => t.id)).size, topics.length);
+  const viewer = tourTopics({
+    ...snapshot(s, other),
+    me: { ...other, role: "Viewer", delegated: false },
+    live: false,
+  });
+  assert.ok(!viewer.some((t) => ["accounts", "import"].includes(t.id)));
+  assert.match(
+    viewer.find((t) => t.id === "submit")!.steps[1],
+    /currently off/,
+  );
+  const owner = tourTopics({
+    ...snapshot(s, candidate),
+    mail: true,
+    live: true,
+  });
+  assert.match(
+    owner.find((t) => t.id === "accounts")!.steps[1],
+    /Delegate approval/,
+  );
+  assert.match(owner.find((t) => t.id === "submit")!.steps[1], /24 hours/);
+});
+
+test("daily picks prefer new vacancies, show earlier jobs separately and avoid padding", () => {
+  const j = practiceState().jobs[0];
+  const day = "2027-01-01";
+  const jobs = Array.from({ length: 25 }, (_, i) => ({
+    ...j,
+    id: String(i),
+    found: day,
+    posted: day,
+    deadline: day,
+    sent: undefined,
+    stage: "Draft" as const,
+    score: i,
+    quote: "",
+    sponsorStatus: "unconfirmed" as const,
+  }));
+  const positive = {
+    ...jobs[0],
+    quote: "We offer visa sponsorship.",
+    sponsorStatus: "offered" as const,
+  };
+  assert.equal(sponsorStatus({ quote: positive.quote }), "offered");
+  const { picks, fresh } = dailyPicks([positive, ...jobs.slice(1)], day);
+  assert.equal(fresh.length, 25);
+  assert.equal(picks.length, 20);
+  assert.equal(picks[0].id, "0");
+  assert.equal(picks[1].id, "24");
+  const short = dailyPicks(
+    [
+      positive,
+      { ...jobs[1], found: "2026-12-30" },
+      { ...jobs[2], sent: day },
+      { ...jobs[3], stage: "Dismissed" },
+      { ...jobs[4], deadline: "2026-12-30" },
+      { ...jobs[5], posted: "2026-10-01", deadline: "" },
+    ],
+    day,
+  );
+  assert.equal(short.fresh.length, 1);
+  assert.equal(short.picks.length, 2);
+  for (const text of [
+    "No sponsorship.",
+    "We cannot sponsor applicants.",
+    "Visa sponsorship is not available.",
+  ]) {
+    const item = assess({ ...j, description: "Town planning job. " + text });
+    assert.equal(item.sponsorStatus, "unavailable");
+    assert.equal(item.quote, "");
+  }
+  assert.equal(
+    assess({ ...j, description: "Town planning job." }).sponsorStatus,
+    "unconfirmed",
+  );
+  assert.throws(() => assess({ ...j, location: "Seattle WA, USA" }));
+});
+
+test("manual search is idempotent, restricted and preserves the scheduled budget", () => {
+  const s = practiceState();
+  const cmd = command.parse({ op: "scan" });
+  const admin = s.members[0];
+  assert.throws(() => change(s, { ...admin, role: "Viewer" }, cmd));
+  assert.throws(() => change(s, admin, { ...cmd, practice: true }));
+  change(s, admin, cmd);
+  change(s, admin, cmd);
+  assert.equal(scanStatus(s), "Queued");
+  s.scanRequested = false;
+  s.scanStarted = Date.now();
+  change(s, admin, cmd);
+  assert.equal(s.scanRequested, false);
+  assert.equal(scanStatus(s), "Running");
+  assert.equal(scanStatus(s, s.scanStarted + 1_600_001), "Idle");
+  const now = new Date("2026-12-28T15:00:00Z"),
+    plan = newSchedule(now);
+  assert.equal(braveLimit(plan, false, now), 21);
+  assert.equal(braveLimit(plan, true, now), 25);
+  plan.lastMorning = plan.start;
+  assert.equal(braveLimit(plan, false, now), 25);
+});
+
+test("public calendars reject stale and distant events, and directories select planning adverts", () => {
+  const card = (location: string, date: string) =>
+    '<div class="events-content"><h3 class="event-title">Industry talk</h3><div class="event-date"><p>' +
+    date +
+    ' February 2027 08:00 AM</p></div><div class="event-location"><p>' +
+    location +
+    '</p></div><a href="/eventregistrationenquiry/">Details</a></div>';
+  const results = victoriaEvents(
+    card("Melbourne", "11th") +
+      card("Sydney", "15th") +
+      card("Melbourne", "12th") +
+      card("Melbourne", "4th"),
+    "UDIA",
+    "2027-02-06",
+  );
+  assert.equal(results.length, 2);
+  assert.notEqual(results[0].url, results[1].url);
+  assert.deepEqual(
+    councilLinks(
+      '<a href="/job/graduate-town-planner/">Role</a><a href="/job/graduate-town-planner/">Duplicate</a><a href="/job/lifeguard">Other</a><a href="https://different.org/job/town-planner/">External</a>',
+      "https://jobs.example.org/",
+    ),
+    ["https://jobs.example.org/job/graduate-town-planner/"],
+  );
+});
+
+test("recognises planning specialisations and collapses cross-posted council roles", () => {
+  const j = {
+    ...practiceState().jobs[0],
+    company: "Hills Shire Council",
+    title: "Senior Development Assessment Planner",
+    posted: later(-6),
+    deadline: later(3),
+    location: "Hills, New South Wales, AU",
+  };
+  assert.ok(
+    same(j, {
+      ...j,
+      url: "https://public.example.org/council-1",
+      title: j.title + " - copy",
+      location: "NSW, AU",
+      deadline: later(6),
+    }),
+  );
+  assert.ok(
+    !same(j, {
+      ...j,
+      url: "https://public.example.org/council-2",
+      posted: later(10),
+      deadline: later(28),
+    }),
+  );
+  assert.ok(
+    same(
+      { ...j, title: "EOI - Planning Officer" },
+      {
+        ...j,
+        title: "Expressions of interest - Planning Officer",
+        url: "https://public.example.org/other",
+      },
+    ),
+  );
+  for (const [title, description] of [
+    [
+      "Graduate Town Planner",
+      "Planning assessments for residential development.",
+    ],
+    [
+      "Contributions Planner",
+      "Manage development applications and town planning strategy.",
+    ],
+    ["Manager Planning", "Lead statutory planning across the council."],
+    ["Planning Officer", "Assessing individual planning applications."],
+  ])
+    assert.equal(
+      assess({ ...j, title, description }).sponsorStatus,
+      "unconfirmed",
+    );
+  assert.throws(() =>
+    assess({
+      ...j,
+      title: "Manager Planning",
+      description: "Coordinate a production team.",
+    }),
+  );
+});
+test("prefers a planning advert and an explicit application deadline over a feed expiry", () => {
+  const vacancy = {
+    "@type": "JobPosting",
+    title: "Town Planner",
+    description: "Applications close Friday 10 January 2031. Town planning.",
+    validThrough: "2031-01-14",
+  };
+  const result = parseJob(
+    '<script type="application/ld+json">' +
+      JSON.stringify([{ ...vacancy, title: "Architect" }, vacancy]) +
+      "</script>",
+    "https://public.example.org/careers/",
+  );
+  assert.equal(result.title, vacancy.title);
+  assert.equal(result.deadline, "2031-01-10");
 });

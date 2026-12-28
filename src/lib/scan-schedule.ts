@@ -2,6 +2,7 @@ import { later, today, type State } from "./shared";
 
 export const timeZone = "Australia/Melbourne";
 export const dailyQueries = 8;
+export const braveQueries = 4;
 export const mornings = 31;
 export const campaignQueries = dailyQueries * mornings;
 export const morningCron = "0 6 * * *";
@@ -11,6 +12,21 @@ const hour = new Intl.DateTimeFormat("en-GB", {
   timeZone,
 });
 type Plan = NonNullable<State["discovery"]>;
+
+// Leave room for today's scheduled run when a manual scan starts before it.
+export function braveLimit(
+  plan: Plan | undefined,
+  morning: boolean,
+  now = new Date(),
+) {
+  const day = today(now);
+  const pending =
+    plan &&
+    day >= plan.start &&
+    !hasEnded(plan, now) &&
+    plan.lastMorning !== day;
+  return !morning && pending ? 25 - braveQueries : 25;
+}
 
 // Persist this once. A restart or deployment must never extend the window.
 export function newSchedule(now = new Date()): Plan {

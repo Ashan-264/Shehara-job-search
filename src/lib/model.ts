@@ -56,7 +56,7 @@ export function canApprove(m: Member) {
 }
 export function relevant(title: string) {
   return (
-    /\b((town|urban|regional|strategic|statutory|land use|development assessment|city|graduate|assistant|junior|municipal|development|housing) (and regional )?planner|planning (officer|consultant|assistant|graduate)|town planning|urban planning|planner\s*[-–(]\s*(statutory|strategic|town))\b/i.test(
+    /\b((town|urban|regional|strategic|statutory|land use|development assessment|city|graduate|assistant|junior|municipal|development|housing|contributions) (and regional )?planner|planning (officer|consultant|assistant|graduate)|town planning|urban planning|statutory planning (reform|lead|manager)|manager (?:strategic (?:&|and) statutory )?planning|development contributions assistant|planner\s*[-–(]\s*(statutory|strategic|town))\b/i.test(
       title,
     ) &&
     !/\b(financial|workforce|production|maintenance|construction|supply|demand|project|transport|transportation|mine|media|inventory|financial|environmental|social|event|asset) (planning|planner)\b/i.test(
@@ -103,6 +103,21 @@ export function sponsorship(text: string) {
 }
 export function same(a: Vacancy, b: Vacancy) {
   const normal = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const role = (s: string) =>
+    normal(
+      s
+        .replace(/\s*[-–]\s*copy$/i, "")
+        .replace(/\bexpressions? of interest\b/i, "EOI")
+        .replace(/&(?:amp;)?/gi, "and"),
+    );
+  const sameEmployer = normal(a.company) === normal(b.company);
+  const sameRole = role(a.title) === role(b.title);
+  // Regional boards often omit the suburb or use a different feed expiry.
+  const council = /\b(council|shire|city of|municipality)\b/i.test(a.company);
+  const overlap =
+    !a.posted ||
+    !b.posted ||
+    (a.posted <= (b.deadline || "9999") && b.posted <= (a.deadline || "9999"));
   const canon = (u: string) => {
     const x = new URL(u);
     for (const k of [...x.searchParams.keys()])
@@ -111,8 +126,9 @@ export function same(a: Vacancy, b: Vacancy) {
   };
   return (
     canon(a.url) === canon(b.url) ||
-    (normal(a.company) === normal(b.company) &&
-      normal(a.title) === normal(b.title) &&
+    (sameEmployer && sameRole && council && overlap) ||
+    (sameEmployer &&
+      sameRole &&
       normal(a.location) === normal(b.location) &&
       (!a.deadline || !b.deadline || a.deadline === b.deadline))
   );
@@ -120,7 +136,7 @@ export function same(a: Vacancy, b: Vacancy) {
 export function assess(v: Vacancy) {
   if (
     !relevant(v.title) ||
-    !/town planning|planning scheme|urban (?:and regional )?planning|statutory planning|land.use|development applications?|development assessment|planning permits?|urban development|local planning|strategic planning|regional planning/i.test(
+    !/town plann(?:ing|er)|planning (?:scheme|assessments?|applications?)|urban (?:and regional )?plann(?:ing|er)|statutory planning|land.use|development applications?|development assessment|planning permits?|urban development|local planning|strategic planning|regional planning/i.test(
       v.description + " " + v.title,
     )
   )
@@ -131,8 +147,22 @@ export function assess(v: Vacancy) {
     )
   )
     throw Error("Confirm the Australian location and state");
-  const quote = sponsorship(v.description);
-  if (!quote) throw Error("Missing, conflicting or unclear sponsorship offer");
+  if (
+    /\b(?:United States|USA|United Kingdom|Canada|New Zealand|South Africa)\b/i.test(
+      v.location,
+    )
+  )
+    throw Error("Confirm the Australian location and state");
+  const unavailable =
+    /\bno (?:visa |work |employer )?sponsorship\b|\b(?:cannot|can't|unable to|do not|does not|won't|will not|not able to|not eligible for)\s+(?:offer |provide |consider )?(?:\w+ ){0,3}sponsor(?:ship)?\b|\bsponsorship\b[^.!?\n]{0,38}\b(?:not available|unavailable|not (?:be )?(?:offered|provided|considered|possible|supported))\b/i.test(
+      v.description,
+    );
+  const quote = unavailable ? "" : sponsorship(v.description);
+  const sponsorStatus: NonNullable<Job["sponsorStatus"]> = quote
+    ? "offered"
+    : unavailable
+      ? "unavailable"
+      : "unconfirmed";
   if (v.deadline && v.deadline < today())
     throw Error("Applications have closed");
   const text = v.title + " " + v.description;
@@ -154,7 +184,7 @@ export function assess(v: Vacancy) {
   const matched = terms.filter(([r]) => r.test(text)).map(([, s]) => s);
   const gaps = [
     [
-      /\b([2-9]|\d\d|two|three|four|five)\+?\s*(?:years?|yrs)|senior|principal|manager/i,
+      /\b([2-9]|\d\d|two|three|four|five)\+?\s*(?:years?|yrs)|senior|principal|manager|lead\b/i,
       "Experience or seniority above graduate level",
     ],
     [
@@ -193,6 +223,7 @@ export function assess(v: Vacancy) {
   );
   return {
     quote,
+    sponsorStatus,
     track,
     matched,
     gaps,

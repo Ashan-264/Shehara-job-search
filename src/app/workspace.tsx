@@ -22,6 +22,8 @@ import {
   MapPin,
   Check,
   MessageSquarePlus,
+  CircleHelp,
+  CircleAlert,
   ShieldCheck,
   FileText,
   Clock3,
@@ -45,6 +47,12 @@ import {
 } from "lucide-react";
 import {
   canEdit,
+  dailyPicks,
+  dailyTarget,
+  sponsorLabels,
+  sponsorStatus,
+  rankJobs,
+  scanStatus,
   workDays,
   checkDraft,
   coach,
@@ -60,6 +68,7 @@ import {
   type Docs,
 } from "../lib/shared";
 import { Logo, Skyline } from "./skyline";
+import { WorkspaceTour } from "./tour";
 import prefs from "./preferences.json";
 import {
   Panels,
@@ -176,7 +185,15 @@ export function Downloads({ href }: { href: string }) {
     </span>
   );
 }
-export default function App({ initial }: { initial: ClientState }) {
+export default function App({
+  initial,
+  memberKey,
+}: {
+  initial: ClientState;
+  memberKey: string;
+}) {
+  const tourKey = "fieldwork:tour:v1:" + memberKey;
+  const [tour, setTour] = useState(false);
   const [s, set] = useState(initial),
     [p, page] = useState(0),
     [menu, setMenu] = useState(false),
@@ -185,6 +202,7 @@ export default function App({ initial }: { initial: ClientState }) {
     [toast, notice] = useState(""),
     [busy, wait] = useState(false),
     [filter, F] = useState(""),
+    [sponsor, setSponsor] = useState(""),
     [region, R] = useState(""),
     [sort, S] = useState(prefs.sort),
     [tab, T] = useState("Active"),
@@ -198,7 +216,8 @@ export default function App({ initial }: { initial: ClientState }) {
     setMenu(false);
     show("");
     F("");
-    T("Active");
+    setSponsor("");
+    T(n === 1 ? "Daily picks" : "Active");
     R("");
     window.scrollTo(0, 0);
   }
@@ -260,6 +279,11 @@ export default function App({ initial }: { initial: ClientState }) {
     }
   }
   useEffect(() => {
+    // A private launcher may be used while another account is signed in.
+    if (location.hash.startsWith("#key=")) {
+      location.replace("/?signin=1" + location.hash);
+      return;
+    }
     const status = new URLSearchParams(location.search).get("mail");
     if (status) {
       go(9);
@@ -269,8 +293,14 @@ export default function App({ initial }: { initial: ClientState }) {
           : "Could not connect. Check the candidate’s account and permissions.",
       );
       history.replaceState(null, "", "/");
+    } else {
+      try {
+        setTour(!localStorage.getItem(tourKey));
+      } catch {
+        setTour(true);
+      }
     }
-  }, [initial]);
+  }, [initial, tourKey]);
   useEffect(() => {
     const id = setInterval(
       () => {
@@ -309,7 +339,8 @@ export default function App({ initial }: { initial: ClientState }) {
         j.stage !== "Dismissed" &&
         (!j.deadline || j.deadline >= today()),
     )
-    .sort((a, b) => b.score - a.score);
+    .sort(rankJobs);
+  const { picks, fresh } = dailyPicks(active);
   const pending = active.filter((j) => j.stage === "Draft"),
     sent = s.jobs.filter((j) => j.sent),
     events = s.events
@@ -330,7 +361,9 @@ export default function App({ initial }: { initial: ClientState }) {
       n: active.length,
       to: 1,
       Icon: BriefcaseBusiness,
-      caption: "Explicit sponsorship",
+      caption:
+        active.filter((j) => sponsorStatus(j) === "offered").length +
+        " mention sponsorship offers",
     },
     {
       label: "To review",
@@ -364,9 +397,12 @@ export default function App({ initial }: { initial: ClientState }) {
             <span>
               {j.company} · {j.location}
             </span>
-            <span className="quote">
-              <ShieldCheck /> {j.quote}
-            </span>
+            <Sponsorship job={j} />
+            {p === 1 && (
+              <span>
+                {j.found === today() ? "Found today" : "Found " + fmt(j.found)}
+              </span>
+            )}
           </button>
           <div className="score">
             <b>{j.score}% fit</b>
@@ -395,16 +431,16 @@ export default function App({ initial }: { initial: ClientState }) {
     ) : (
       <Empty
         title={
-          filter || region
+          filter || region || sponsor
             ? "No results"
             : p === 2
               ? "You’re all caught up"
               : "No open matches yet"
         }
         text={
-          filter || region
+          filter || region || sponsor
             ? "Try a different search."
-            : "Only town planning roles explicitly offering or considering sponsorship appear here."
+            : "Run a full search or import a current Australian town planning vacancy."
         }
       >
         {edit && (
@@ -421,11 +457,14 @@ export default function App({ initial }: { initial: ClientState }) {
       ? s.jobs.filter((x) => x.stage === "Dismissed")
       : p === 2
         ? pending
-        : active
+        : tab === "Daily picks"
+          ? picks
+          : active
   )
     .filter(
       (x) =>
         (tab !== "Saved" || x.saved) &&
+        (!sponsor || sponsorStatus(x) === sponsor) &&
         [x.company, x.location, x.title, x.salary, x.description]
           .join(" ")
           .toLowerCase()
@@ -437,18 +476,53 @@ export default function App({ initial }: { initial: ClientState }) {
         ? b.found.localeCompare(a.found)
         : sort === "Closing soon"
           ? (a.deadline || "z").localeCompare(b.deadline || "z")
-          : b.score - a.score,
+          : rankJobs(a, b),
     );
   const checklist: [string, boolean, () => void][] = [
     ["Complete your profile", !!s.profile.availability, () => go(7)],
     ["Verify work rights", s.profile.verified, () => go(7)],
     ["Connect Outlook", s.mail, () => go(9)],
   ];
-  const busyScan =
-    s.scanRequested ||
-    !!(
-      s.discovery?.claimedAt && Date.now() - s.discovery.claimedAt < 1_600_000
-    );
+  const scan = scanStatus(s);
+  const earlier = picks.filter((j) => j.found !== today()).length;
+  const searchBar = !s.practice && (
+    <section className="full-search" aria-label="Daily job search">
+      <div aria-live="polite">
+        <strong>
+          {fresh.length} new open {fresh.length === 1 ? "job" : "jobs"} today ·
+          Goal {dailyTarget}
+        </strong>
+        <p>
+          {scan === "Queued"
+            ? s.shared
+              ? "Queued for the local worker. Allow up to 30 minutes for it to start."
+              : "Waiting for the search worker."
+            : scan === "Running"
+              ? "Checking jobs, watched employers and networking events…"
+              : p === 1
+                ? picks.length +
+                  " daily picks · " +
+                  earlier +
+                  " from earlier searches. Check each listing before applying."
+                : "Search jobs, watched employers and networking events. No applications are sent."}
+        </p>
+      </div>
+      {edit && (
+        <button
+          className="primary"
+          disabled={busy || scan !== "Idle"}
+          onClick={() => run("scan")}
+        >
+          <RefreshCw className={scan === "Running" ? "spin" : ""} />
+          {scan === "Queued"
+            ? "Search queued"
+            : scan === "Running"
+              ? "Searching…"
+              : "Run full search"}
+        </button>
+      )}
+    </section>
+  );
   const ship = s.me.email === admin || s.me.ship;
   return (
     <div className={"shell " + prefs.accent + " " + prefs.density}>
@@ -511,8 +585,21 @@ export default function App({ initial }: { initial: ClientState }) {
           </button>
           <b>{nav[p][0]}</b>
           <span className="spacer" />
+          <button
+            className="subtle tour-trigger"
+            aria-label="Workspace tour"
+            title="Workspace tour"
+            onClick={() => setTour(true)}
+          >
+            <CircleHelp />
+            Take tour
+          </button>
           {s.preview && (
-            <button className="subtle" onClick={() => run("switch")}>
+            <button
+              className="subtle"
+              aria-label={s.practice ? "Exit practice" : "Try practice mode"}
+              onClick={() => run("switch")}
+            >
               <FlaskConical />
               {s.practice ? "Exit practice" : "Try practice mode"}
             </button>
@@ -525,7 +612,11 @@ export default function App({ initial }: { initial: ClientState }) {
             <MessageSquarePlus />
           </button>
           {edit && (
-            <button className="primary" onClick={() => show("Import vacancy")}>
+            <button
+              className="primary"
+              aria-label="Import job"
+              onClick={() => show("Import vacancy")}
+            >
               <Plus />
               Import job
             </button>
@@ -581,6 +672,7 @@ export default function App({ initial }: { initial: ClientState }) {
                   </button>
                 </section>
               </div>
+              {searchBar}
               <div className="split headline">
                 <h2>{prefs.heading}</h2>
                 <span className="muted">
@@ -590,16 +682,6 @@ export default function App({ initial }: { initial: ClientState }) {
                       ", " +
                       time(s.lastScan)
                     : "Awaiting first scan"}{" "}
-                  {edit && !s.practice && (
-                    <button
-                      title="Refresh sources"
-                      className="icon"
-                      disabled={busyScan}
-                      onClick={() => run("scan")}
-                    >
-                      <RefreshCw className={busyScan ? "spin" : ""} />
-                    </button>
-                  )}
                 </span>
               </div>
               <div className="metrics">
@@ -715,7 +797,7 @@ export default function App({ initial }: { initial: ClientState }) {
                   {
                     [
                       "WORKSPACE",
-                      "AUSTRALIA · SPONSORSHIP ONLY",
+                      "AUSTRALIA · SPONSORSHIP FIRST",
                       "DRAFT APPLICATIONS",
                       "TRACK PROGRESS",
                       "MELBOURNE & ONLINE",
@@ -729,6 +811,7 @@ export default function App({ initial }: { initial: ClientState }) {
                 </small>
                 <h1>{nav[p][0]}</h1>
               </div>
+              {p === 1 && searchBar}
               {p <= 2 ? (
                 <>
                   <div className="toolbar">
@@ -751,6 +834,16 @@ export default function App({ initial }: { initial: ClientState }) {
                       ))}
                     </select>
                     <select
+                      aria-label="Sponsorship"
+                      value={sponsor}
+                      onChange={(e) => setSponsor(e.target.value)}
+                    >
+                      <option value="">All sponsorship statuses</option>
+                      <option value="offered">Offered or considered</option>
+                      <option value="unconfirmed">Unconfirmed</option>
+                      <option value="unavailable">Unavailable</option>
+                    </select>
+                    <select
                       aria-label="Sort"
                       value={sort}
                       onChange={(e) => S(e.target.value)}
@@ -763,16 +856,10 @@ export default function App({ initial }: { initial: ClientState }) {
                   {p === 1 && (
                     <div className="split">
                       <Tabs
-                        items={["Active", "Saved", "Dismissed"]}
+                        items={["Daily picks", "Active", "Saved", "Dismissed"]}
                         value={tab}
                         set={T}
                       />
-                      {edit && !s.practice && (
-                        <button disabled={busyScan} onClick={() => run("scan")}>
-                          <RefreshCw />
-                          {busyScan ? "Queued" : "Scan now"}
-                        </button>
-                      )}
                     </div>
                   )}
                   <section className="card flush">{jobs(sorted)}</section>
@@ -849,6 +936,28 @@ export default function App({ initial }: { initial: ClientState }) {
           )}
         </div>
       </main>
+      {tour && (
+        <WorkspaceTour
+          s={s}
+          onClose={(destination) => {
+            if (
+              typeof destination === "number" &&
+              (selected || (destination !== p && [7, 8].includes(p))) &&
+              !confirm("Leave this screen? Any unsaved edits will be lost.")
+            )
+              return;
+            try {
+              localStorage.setItem(tourKey, "seen");
+            } catch {
+              // Storage may be blocked. Always let the member close the tour.
+            }
+            setTour(false);
+            if (typeof destination === "number") go(destination);
+            else if (destination === "import") show("Import vacancy");
+            else if (destination === "ideas") show("Ideas");
+          }}
+        />
+      )}
       {modal && (
         <div
           className="overlay"
@@ -959,7 +1068,7 @@ function Employers({ ctx: { s, edit, run, show } }: { ctx: Context }) {
                   <p key={j.id}>
                     <Out href={j.url}>{j.title}</Out>
                     <br />
-                    {j.quote}
+                    {j.quote || sponsorLabels[sponsorStatus(j)]}
                   </p>
                 ))}
             </section>
@@ -970,6 +1079,18 @@ function Employers({ ctx: { s, edit, run, show } }: { ctx: Context }) {
   );
 }
 
+function Sponsorship({ job, detail = false }: { job: Job; detail?: boolean }) {
+  const status = sponsorStatus(job);
+  return (
+    <span className={(detail ? "proof " : "quote ") + status}>
+      {status === "offered" ? <ShieldCheck /> : <CircleAlert />}
+      {status === "offered" ? job.quote : sponsorLabels[status]}
+      {detail &&
+        status !== "offered" &&
+        ". Check work eligibility and future sponsorship needs before applying."}
+    </span>
+  );
+}
 function Detail({
   ctx: { s, edit, run, notice },
   j,
@@ -1165,6 +1286,7 @@ function Detail({
                 </p>
               )}
               <h3>Submission summary</h3>
+              <Sponsorship job={j} detail />
               <p>
                 {d.to ? owner + " → " + d.to : "Employer portal"} ·{" "}
                 {attachments(d).join(", ")}
@@ -1355,9 +1477,7 @@ function Detail({
               <h3>{j.score}% fit</h3>
               <span className="pill">{j.track}</span>
             </div>
-            <p className="proof">
-              <ShieldCheck /> {j.quote}
-            </p>
+            <Sponsorship job={j} detail />
             <p>{j.matched.join(" · ")}</p>
             {j.gaps.map((x) => (
               <p key={x} className="warn">

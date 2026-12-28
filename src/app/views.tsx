@@ -21,6 +21,9 @@ import {
 } from "./workspace";
 import {
   tracks,
+  sponsorLabels,
+  sponsorStatus,
+  dailyTarget,
   roles,
   today,
   later,
@@ -91,8 +94,8 @@ export function Entry({
       {op === "import" ? (
         <>
           <p>
-            Paste the original advertisement. Only Australian town planning
-            roles with explicit sponsorship will be added.
+            Paste the original Australian town planning advertisement. Fieldwork
+            will label its sponsorship status.
           </p>
           {input("url", "Listing URL", true, "url")}
           {!s.practice && (
@@ -591,7 +594,10 @@ export function Setup({ ctx: { s, run } }: { ctx: Context }) {
               : ". Automatic scans pause after the last morning."}
           </p>
         )}
-        <p>Australia-wide town planning with explicit sponsorship.</p>
+        <p>
+          Target {dailyTarget} new Australian town planning roles each day.
+          Sponsorship offers rank first.
+        </p>
         <b>
           {Date.now() - (s.heartbeat || 0) < (s.shared ? 35 * 60000 : 60000)
             ? s.shared
@@ -960,7 +966,7 @@ export function Insights({ s }: { s: ClientState }) {
       Timing: j.sent === j.found ? "Same day" : "Later",
       Letter: j.generated ? "AI-assisted" : "Profile-based",
       Role: j.title,
-      Sponsorship: j.quote,
+      Sponsorship: sponsorLabels[sponsorStatus(j)],
       Revision: "v" + j.revision,
     })[field] || "";
   const rate = (list: Job[]) =>

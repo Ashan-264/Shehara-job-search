@@ -1,11 +1,23 @@
 import "dotenv/config";
 import { PgBoss } from "pg-boss";
 import { db, sharedWorkspace } from "./lib/db";
-import { today, same, draft, type Vacancy, type EventItem } from "./lib/model";
+import {
+  today,
+  later,
+  same,
+  draft,
+  rankJobs,
+  dailyTarget,
+  dailyPicks,
+  type Vacancy,
+  type EventItem,
+} from "./lib/model";
 import {
   planningBoard,
   page,
   parseEvents,
+  victoriaEvents,
+  councilLinks,
   jobLinks,
   board,
   parseJob,
@@ -16,6 +28,8 @@ import {
 import { refine, quota } from "./lib/ai";
 import { searchJobAds } from "./lib/job-search";
 import {
+  braveLimit,
+  braveQueries,
   claimMorning,
   dailyQueries,
   finishMorning,
@@ -35,7 +49,10 @@ async function scan(morning = false) {
     (s) => {
       if (morning) {
         if (!s.discovery || !claimMorning(s.discovery)) return null;
-      } else if (!dryRun) s.scanRequested = false;
+      } else if (!dryRun) {
+        s.scanRequested = false;
+        s.scanStarted = Date.now();
+      }
       return s;
     },
     false,
@@ -43,6 +60,7 @@ async function scan(morning = false) {
   );
   if (!start) return;
   const claim = morning ? start.discovery!.claimedAt : undefined;
+  const prepared: typeof start.jobs = [];
   const events: EventItem[] = [],
     vacancies: Vacancy[] = [],
     links = new Set<string>();
@@ -79,6 +97,15 @@ async function scan(morning = false) {
       ),
     );
   });
+  for (const [source, url] of [
+    ["VPELA", "https://vpela.org.au/"],
+    ["UDIA", "https://udiavic.com.au/events/"],
+  ] as const)
+    await attempt(source + " events", async () => {
+      const upcoming = victoriaEvents(await page(url), source);
+      count(source + " Melbourne events", upcoming.length);
+      events.push(...upcoming);
+    });
   for (const org of [
     "AECOM",
     "AECOM2",
@@ -105,6 +132,24 @@ async function scan(morning = false) {
         vacancies.push(...(await board(url)));
       else jobLinks(await page(url), url).forEach((x) => links.add(x));
     });
+  const directoryLinks = new Set<string>();
+  for (const url of [
+    "https://www.careersatcouncil.com.au/jobs/?query=planner",
+    "https://www.careersatcouncil.com.au/jobs/?category=17&query=&state_2=&type=",
+    "https://www.careersatcouncil.com.au/jobs/page/2/?category=17&query&state_2&type",
+    "https://www.lgcareers.com.au/planning-jobs",
+    "https://www.councilcareers.com.au/planning-jobs",
+    "https://www.randstad.com.au/jobs/q-town-planner/",
+  ])
+    await attempt("Planning directories", async () => {
+      for (const link of councilLinks(await page(url), url))
+        directoryLinks.add(link);
+    });
+  await attempt("Consultancy listings", async () => {
+    const url = "https://contriveconsultants.com.au/careers/";
+    const job = parseJob(await page(url), url);
+    if (job.company) vacancies.push(job);
+  });
   if (process.env.SERPAPI_KEY) {
     const maximum = morning ? dailyQueries : 1;
     for (let i = 0; i < maximum; i++) {
@@ -141,9 +186,9 @@ async function scan(morning = false) {
     const slot = morning
       ? Math.floor(Date.parse(today()) / 86400000)
       : Math.floor(Date.now() / 3600000);
-    for (let i = 0; i < 4; i++) {
-      if (!(await quota("search", 25))) {
-        count("Search quota reached");
+    for (let i = 0; i < braveQueries; i++) {
+      if (!(await quota("search", braveLimit(start.discovery, morning)))) {
+        count("Brave budget reserved or exhausted");
         break;
       }
       await attempt("Brave queries", async () => {
@@ -154,7 +199,8 @@ async function scan(morning = false) {
         const query = i === 3 ? term : '"' + term + '"';
         for (const url of await search(
           query +
-            ' "visa sponsorship" Australia jobs NOT site:seek.com.au NOT site:indeed.com NOT site:linkedin.com',
+            (i < 2 ? ' "visa sponsorship"' : " careers apply") +
+            " Australia jobs NOT site:seek.com.au NOT site:indeed.com NOT site:linkedin.com",
         )) {
           count("Brave links");
           try {
@@ -167,15 +213,28 @@ async function scan(morning = false) {
       });
     }
   }
-  for (const url of [...links].slice(0, 48))
+  count("Planning directory links", directoryLinks.size);
+  const candidates = new Set(
+    [...directoryLinks].slice(0, 48).concat([...links].slice(0, 48)),
+  );
+  for (const url of candidates)
     await attempt("Posting pages", async () => {
       const job = parseJob(await page(url), url);
-      if (job.company) vacancies.push(job);
+      if (
+        job.company &&
+        job.description.trim().length >= 100 &&
+        (job.deadline || !job.posted || job.posted >= later(-30))
+      )
+        vacancies.push(job);
+      else if (job.company) count("Stale or incomplete listing");
       else count("No employer identified");
     });
   for (const v of vacancies) {
     try {
-      if (start.jobs.some((j) => same(v, j))) {
+      if (
+        start.jobs.some((j) => same(v, j)) ||
+        prepared.some((j) => same(v, j))
+      ) {
         count("Duplicate");
         continue;
       }
@@ -189,19 +248,13 @@ async function scan(morning = false) {
         await attempt("AI", async () => {
           await refine(j);
         });
-      await db((s) => {
-        if (!s.jobs.some((x) => same(v, x))) {
-          s.jobs.unshift(j);
-          added++;
-        }
-      });
+      prepared.push(j);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "";
       if (
         [
           "Outside town planning",
           "Confirm the Australian location and state",
-          "Missing, conflicting or unclear sponsorship offer",
           "Applications have closed",
         ].includes(reason)
       )
@@ -215,10 +268,53 @@ async function scan(morning = false) {
   if (dryRun || process.argv.includes("--once"))
     console.log(Object.fromEntries(stats));
   if (dryRun) {
+    if (process.argv.includes("--preview-links")) {
+      const unique = [...new Map(events.map((e) => [e.url, e])).values()];
+      console.log(
+        JSON.stringify(
+          {
+            jobs: start.jobs
+              .slice(0, added)
+              .sort(rankJobs)
+              .slice(0, dailyTarget)
+              .map(
+                ({
+                  title,
+                  company,
+                  location,
+                  deadline,
+                  url,
+                  sponsorStatus,
+                }) => ({
+                  title,
+                  company,
+                  location,
+                  deadline,
+                  url,
+                  sponsorStatus,
+                }),
+              ),
+            events: unique
+              .sort((a, b) => a.date.localeCompare(b.date))
+              .slice(0, 20)
+              .map(({ title, date, place, url }) => ({
+                title,
+                date,
+                place,
+                url,
+                existing: start.events.some((e) => e.url === url),
+              })),
+          },
+          null,
+          2,
+        ),
+      );
+    }
     console.log({
       dryRun,
       parsed: vacancies.length,
       draftPreviews: added,
+      dailyPicks: dailyPicks(start.jobs).picks.length,
       events: events.length,
       skipped,
       failed,
@@ -227,9 +323,34 @@ async function scan(morning = false) {
     return;
   }
   await db((s) => {
+    // Merge once under the workspace lock. Recheck imports made during discovery.
+    for (const job of prepared) {
+      if (s.jobs.some((j) => same(job, j))) continue;
+      const current =
+        JSON.stringify(s.profile) === JSON.stringify(start.profile)
+          ? job
+          : draft(job, s.profile);
+      s.jobs.unshift(current);
+      added++;
+    }
     for (const event of events)
       if (!s.events.some((e) => e.url === event.url)) s.events.push(event);
-    if (claim !== undefined && s.discovery) finishMorning(s.discovery, claim);
+    if (claim !== undefined && s.discovery) {
+      finishMorning(s.discovery, claim);
+      // A queued manual request is fulfilled by the same full scan.
+      s.scanRequested = false;
+    }
+    delete s.scanStarted;
+    const { fresh, picks } = dailyPicks(s.jobs);
+    count("New open jobs today", fresh.length);
+    count(
+      "Earlier openings in daily picks",
+      picks.filter((j) => j.found !== today()).length,
+    );
+    count(
+      "Shortfall against new job target",
+      Math.max(0, dailyTarget - fresh.length),
+    );
     s.heartbeat = Date.now();
     s.lastScan = new Date().toISOString();
     s.scanStats = Object.fromEntries(stats);

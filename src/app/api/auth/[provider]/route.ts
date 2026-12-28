@@ -16,7 +16,7 @@ import {
 } from "../../../../lib/db";
 import {
   provider,
-  validAdminKey,
+  hostedKeyRole,
   tokenRequest,
   cookieOptions,
   login,
@@ -169,8 +169,11 @@ export async function POST(req: Request, c: Context) {
     }
     check(new URL(origin()).host === req.headers.get("host"));
     const { pass } = await req.json();
-    if (name === "admin") {
-      check(validAdminKey(pass));
+    let account = admin;
+    if (name === "key" || name === "admin") {
+      const role = hostedKeyRole(pass);
+      check(role && (name !== "admin" || role === "admin"));
+      if (role === "candidate") account = owner;
     } else {
       const key = process.env.PREVIEW_KEY;
       check(
@@ -185,10 +188,16 @@ export async function POST(req: Request, c: Context) {
     }
     await login(
       await db((s) => {
-        const member = s.members.find((m) => m.email === admin);
+        const member = s.members.find((m) => m.email === account);
         check(member?.active);
-        if (name === "admin")
-          audit(s, admin, "Signed in using administrator key");
+        if (name !== "local")
+          audit(
+            s,
+            member.email,
+            account === owner
+              ? "Signed in using candidate key"
+              : "Signed in using administrator key",
+          );
         return identity(member);
       }),
     );

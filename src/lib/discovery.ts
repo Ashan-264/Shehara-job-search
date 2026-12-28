@@ -126,14 +126,18 @@ export function parseJob(html: string, url: string): Vacancy {
           .replace(/,\s*}/g, "}");
         x = JSON.parse(normal);
       }
-      job ??= [x, x["@graph"]]
-        .flat()
-        .find((y) => y?.["@type"] === "JobPosting");
+      for (const entry of [x, x["@graph"]].flat()) {
+        if (
+          entry?.["@type"] === "JobPosting" &&
+          (!job || (!relevant(job.title || "") && relevant(entry.title || "")))
+        )
+          job = entry;
+      }
     } catch {}
   });
   const a = [job?.jobLocation].flat()[0]?.address;
   const description = content(job?.description || html);
-  const location =
+  const reportedLocation =
     [
       a?.addressLocality,
       a?.addressRegion,
@@ -146,11 +150,35 @@ export function parseJob(html: string, url: string): Vacancy {
       /^.{1,50}, (?:VIC|NSW|QLD|ACT|SA|WA|TAS|NT)\b.*$/m,
     )?.[0] ||
     "";
+  // Some Australian directories default to a foreign state. Use the stated
+  // location only when the advert itself identifies the suburb and jurisdiction.
+  const based = description.match(
+    /\bbased in ([A-Z][a-z]+(?: [A-Z][a-z]+){0,2})\b/,
+  );
+  const location =
+    /, AU$/i.test(reportedLocation) &&
+    !a?.addressLocality &&
+    based &&
+    /\bVictorian planning\b/i.test(description)
+      ? based[1] + ", VIC, Australia"
+      : reportedLocation;
+  const close = description.match(
+    /\bapplications? clos(?:e|ing)(?: date)?(?: on)?\s*[:–-]?\s*(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?(\d{1,2})\s+([a-z]{3,9})\s+(\d{4})/i,
+  );
+  const stated =
+    close &&
+    new Date(close[1] + " " + close[2] + " " + close[3] + " 12:00 UTC");
+  const deadline =
+    stated && Number.isFinite(stated.getTime())
+      ? stated.toISOString().slice(0, 10)
+      : job?.validThrough?.slice(0, 10) || "";
   return {
     url,
     title: clean(
       job?.title || $("h1").first().text() || $("title").text().split("|")[0],
-    ),
+    )
+      .replace(/&amp;/gi, "&")
+      .replace(/\s*[-–]\s*copy$/i, ""),
     company: clean(
       job?.hiringOrganization?.name ||
         $(".company-name,.job-company,.employer-name").first().text(),
@@ -158,7 +186,7 @@ export function parseJob(html: string, url: string): Vacancy {
     location,
     description,
     posted: job?.datePosted?.slice(0, 10) || "",
-    deadline: job?.validThrough?.slice(0, 10) || "",
+    deadline,
     salary: description.match(/\$[\d,]{5,}(?:\s*[-–]\s*\$?[\d,]+)?/)?.[0] || "",
   };
 }
@@ -313,5 +341,100 @@ export async function planningBoard(org: string): Promise<Vacancy[]> {
       description,
     });
   }
+  return out;
+}
+
+// These directories mix other council occupations with planning roles.
+// Follow individual posting links only, and still assess the full advert.
+export function councilLinks(html: string, url: string) {
+  const $ = load(html);
+  const links = new Set<string>();
+  $("a[href]").each((_, el) => {
+    try {
+      const u = publicURL(new URL($(el).attr("href")!, url).href);
+      if (
+        u.origin === new URL(url).origin &&
+        /^\/(?:job|career\/\d+|jobs)\/[^/]+\/?$/.test(u.pathname) &&
+        /planner|planning|development-assessment|development-contributions/i.test(
+          u.pathname,
+        ) &&
+        !/\/q-|\/s-|transport-planner|water-planner|paraplanner|financial-planner|administration-officer|engineering-infrastructure/i.test(
+          u.pathname,
+        )
+      )
+        links.add(u.href);
+    } catch {}
+  });
+  return [...links].slice(0, 24);
+}
+
+export function victoriaEvents(
+  html: string,
+  source: "UDIA" | "VPELA",
+  day = today(),
+) {
+  const $ = load(html),
+    out: EventItem[] = [];
+  const udia = source === "UDIA";
+  $(udia ? ".events-content" : ".card-body .details").each((_, el) => {
+    const card = $(el);
+    const text = (selector: string) =>
+      clean(card.find(selector).first().text());
+    const title = text(udia ? ".event-title" : "h4");
+    const place = text(udia ? ".event-location p" : "p:has(.image3)");
+    const cost = text(udia ? ".event-price p" : "p:has(.image2)");
+    const dateText = text(udia ? ".event-date p" : "p:has(.image1)");
+    const match = dateText.match(
+      /\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})\s+(\d{1,2}:\d{2}\s*[AP]M)\b/i,
+    );
+    const href = card.find("a[href]").first().attr("href");
+    if (
+      !match ||
+      !title ||
+      !href ||
+      !/Melbourne|Southbank|Docklands|Carlton|Fitzroy|Richmond|Park Hyatt, 1 Parliament Square|Crown Palladium|RACV (City )?Club|477 Collins St|6 Riverside Quay|Bells Hotel/i.test(
+        place,
+      )
+    )
+      return;
+    const d = new Date(
+      match[1] + " " + match[2] + " " + match[3] + " 12:00 UTC",
+    );
+    if (!Number.isFinite(d.getTime()) || d.getUTCDate() !== Number(match[1]))
+      return;
+    const date = d.toISOString().slice(0, 10);
+    if (date < day) return;
+    try {
+      const link = publicURL(
+        new URL(
+          href,
+          udia ? "https://udiavic.com.au/" : "https://vpela.org.au/",
+        ).href,
+      );
+      if (
+        !(
+          udia
+            ? ["udiavic.com.au", "udiavic123456.my.site.com"]
+            : ["www.vpela.org.au", "vpela.org.au"]
+        ).includes(link.hostname)
+      )
+        return;
+      // The UDIA enquiry URL is shared by events awaiting a registration page.
+      if (udia && link.pathname.startsWith("/eventregistrationenquiry"))
+        link.hash =
+          date + "-" + title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      out.push({
+        title,
+        place,
+        date,
+        time: match[4],
+        url: link.href,
+        cost: cost.replace("$ ", "$"),
+        info:
+          source +
+          " Victoria · Confirm availability and registration with the organiser.",
+      });
+    } catch {}
+  });
   return out;
 }
