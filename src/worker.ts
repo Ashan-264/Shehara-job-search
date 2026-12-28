@@ -14,16 +14,35 @@ import {
   publicURL,
 } from "./lib/discovery";
 import { refine, quota } from "./lib/ai";
-import { searchGoogleJobs } from "./lib/job-search";
+import { searchJobAds } from "./lib/job-search";
+import {
+  claimMorning,
+  dailyQueries,
+  finishMorning,
+  hasEnded,
+  morningCron,
+  morningDue,
+  newSchedule,
+  timeZone,
+} from "./lib/scan-schedule";
 const boss = new PgBoss(process.env.DATABASE_URL!);
 boss.on("error", (e) => console.error(e.message));
 const queue = "fieldwork-scan";
-async function scan() {
+const dryRun = process.argv.includes("--dry-run");
+async function scan(morning = false) {
   resetRules();
-  const start = await db((s) => {
-    s.scanRequested = false;
-    return s;
-  });
+  const start = await db(
+    (s) => {
+      if (morning) {
+        if (!s.discovery || !claimMorning(s.discovery)) return null;
+      } else if (!dryRun) s.scanRequested = false;
+      return s;
+    },
+    false,
+    dryRun,
+  );
+  if (!start) return;
+  const claim = morning ? start.discovery!.claimedAt : undefined;
   const events: EventItem[] = [],
     vacancies: Vacancy[] = [],
     links = new Set<string>();
@@ -87,15 +106,28 @@ async function scan() {
       else jobLinks(await page(url), url).forEach((x) => links.add(x));
     });
   if (process.env.SERPAPI_KEY) {
-    await attempt("Google Jobs", async () => {
-      const jobs = await searchGoogleJobs();
-      if (!jobs) {
-        count("Google Jobs daily or monthly limit reached");
-        return false;
-      }
-      count("Google Jobs planning listings", jobs.length);
-      vacancies.push(...jobs);
-    });
+    const maximum = morning ? dailyQueries : 1;
+    for (let i = 0; i < maximum; i++) {
+      let more = true;
+      await attempt("SerpApi", async () => {
+        const result = await searchJobAds(claim);
+        if (!result) {
+          count("SerpApi budget reserved or exhausted");
+          more = false;
+          return false;
+        }
+        count("Google listing links", result.links.length);
+        count("Structured Google listings", result.vacancies.length);
+        vacancies.push(...result.vacancies);
+        // Give each query space in the bounded page queue.
+        result.links
+          .slice(0, morning ? 4 : 10)
+          .forEach((url) => links.add(url));
+      });
+      if (!more) break;
+      if (i + 1 < maximum)
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+    }
   }
   if (process.env.BRAVE_KEY) {
     const items = [
@@ -106,7 +138,9 @@ async function scan() {
       "urban planner",
       "development assessment planner",
     ];
-    const slot = Math.floor(Date.now() / 3600000);
+    const slot = morning
+      ? Math.floor(Date.parse(today()) / 86400000)
+      : Math.floor(Date.now() / 3600000);
     for (let i = 0; i < 4; i++) {
       if (!(await quota("search", 25))) {
         count("Search quota reached");
@@ -146,6 +180,11 @@ async function scan() {
         continue;
       }
       const j = draft(v, start.profile);
+      if (dryRun) {
+        start.jobs.unshift(j);
+        added++;
+        continue;
+      }
       if (start.profile.ai && process.env.CF_TOKEN)
         await attempt("AI", async () => {
           await refine(j);
@@ -173,10 +212,24 @@ async function scan() {
       }
     }
   }
-  if (process.argv.includes("--once")) console.log(Object.fromEntries(stats));
+  if (dryRun || process.argv.includes("--once"))
+    console.log(Object.fromEntries(stats));
+  if (dryRun) {
+    console.log({
+      dryRun,
+      parsed: vacancies.length,
+      draftPreviews: added,
+      events: events.length,
+      skipped,
+      failed,
+    });
+    if (stats.has("SerpApi failed")) process.exitCode = 1;
+    return;
+  }
   await db((s) => {
     for (const event of events)
       if (!s.events.some((e) => e.url === event.url)) s.events.push(event);
+    if (claim !== undefined && s.discovery) finishMorning(s.discovery, claim);
     s.lastScan = new Date().toISOString();
     s.scanStats = Object.fromEntries(stats);
     s.runs = [
@@ -196,10 +249,10 @@ async function scan() {
     ].slice(0, 40);
   });
 }
-if (process.argv.includes("--once")) {
+if (dryRun || process.argv.includes("--once")) {
   await scan();
-  console.log(await db((s) => s.runs[0], false, true));
-  process.exit(0);
+  if (!dryRun) console.log(await db((s) => s.runs[0], false, true));
+  process.exit(process.exitCode ?? 0);
 }
 await boss.start();
 await boss.createQueue(queue, {
@@ -207,21 +260,36 @@ await boss.createQueue(queue, {
   expireInSeconds: 1600,
   retryLimit: 1,
 });
-await boss.work(queue, { pollingIntervalSeconds: 4 }, scan);
-await boss.schedule(
+const plan = await db((s) => (s.discovery ??= newSchedule()));
+let scheduled = !hasEnded(plan);
+if (scheduled)
+  await boss.schedule(queue, morningCron, { morning: true }, { tz: timeZone });
+else await boss.unschedule(queue);
+await boss.work<{ morning?: boolean }>(
   queue,
-  "0 6,9,12,15,18,20 * * *",
-  {},
-  { tz: "Australia/Melbourne" },
+  { pollingIntervalSeconds: 4 },
+  async ([job]) => {
+    if (job.data?.morning) await scan(true);
+    else if (await db((s) => s.scanRequested, false, true)) await scan();
+  },
 );
 async function tick() {
-  const need = await db((s) => {
+  const status = await db((s) => {
     s.heartbeat = Date.now();
-    return (
-      s.scanRequested || !s.lastScan || today(new Date(s.lastScan)) !== today()
-    );
+    const current = s.discovery!;
+    return {
+      manual: s.scanRequested,
+      due: morningDue(current),
+      ended: hasEnded(current),
+    };
   });
-  if (need) await boss.send(queue, {});
+  if (scheduled && status.ended) {
+    await boss.unschedule(queue);
+    scheduled = false;
+  }
+  // Also catch up if the computer wakes after 06:00 on the same day.
+  if (status.due) await boss.send(queue, { morning: true });
+  else if (status.manual) await boss.send(queue, {});
 }
 await tick();
 setInterval(

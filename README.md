@@ -47,15 +47,22 @@ Preview uses its own encrypted workspace and a single local test identity. It ca
 
 ## Sources and optional providers
 
-The worker uses pg-boss and Melbourne time. Scheduled scans run at 06:00, 09:00, 12:00, 15:00, 18:00 and 20:00. Manual scans queue through PostgreSQL. Run `node --import tsx src/worker.ts --once` to run a single scan.
+The worker schedules 31 consecutive mornings at **6 am Australia/Melbourne** using pg-boss. The first morning is the next 6 am after initial setup. The workspace stores the start and end dates, so restarts do not extend the schedule. After the last morning automatic scanning pauses. Manual scans remain available. Settings shows the dates and query budget.
+
+Keep the computer awake and connected for on-time scans. If the worker starts later on a scheduled day it catches up that morning’s scan once. It skips earlier missed days. The local launcher supervises the web app and worker together. A service manager can restart the launcher if either exits.
+
+- `node --import tsx src/worker.ts --dry-run` checks live sources and generates draft previews in memory. It records API usage but does not modify the feed, queue, calendar, schedule or applications. It skips AI writing and cannot send mail.
+- `node --import tsx src/worker.ts --once` runs a manual scan and saves any new matches. The app's manual refresh uses the same search pipeline.
 
 The included adapters cover Planning Jobs, PIA event cards and selected SmartRecruiters public postings. Employers accepts permitted public career page URLs, or JSON listings from api.lever.co, api.ashbyhq.com and boards-api.greenhouse.io. Check publisher terms before use. The importer does not log in to job boards, defeat access controls or guarantee exhaustive coverage. If a site blocks extraction, paste an authorised copy. Empty feed days are normal.
 
-SERPAPI_KEY enables [Google Jobs through SerpApi](https://serpapi.com/google-jobs-api). Use the free plan, verify the account and save the API key only in .env. Restart the worker and web app. Scheduled and manual scans share one search per run, six per Melbourne day and at most 186 in a rolling 31-day window per workspace. Use one workspace per key or monitor combined usage in the provider dashboard. The worker rotates planning queries and checks the returned description for explicit sponsorship. Listings without a usable application link are excluded. Confirm the original advert, deadline and terms before approval.
+SERPAPI_KEY enables [Australian Google Search through SerpApi](https://serpapi.com/search-api). The dedicated Google Jobs engine does not accept the Australian country code. Fieldwork checks eligible original pages for explicit sponsorship and ignores claims in result snippets. It also checks any structured listings returned with the results. Confirm the original advertisement, deadline and work conditions before approval.
+
+The schedule reserves eight distinct queries per morning, up to 248 searches. Manual and dry runs can use spare capacity only, with a rolling 250-request limit over 31 days per workspace. Failed attempts also consume a local slot. The limit does not track other applications or workspaces using the same key. Check the account dashboard and keep the key private in .env. Restart the web app and worker after changing credentials.
 
 Open **Settings → Scan history → Latest scan breakdown** to see per-source results, excluded links and rejection reasons. The single-run command prints the breakdown too. Page failures can include unavailable listings, publisher restrictions or an unreadable site policy. One inaccessible source does not block the others.
 
-BRAVE_KEY enables broader discovery with a cap of 25 queries a day. Search results are transient. CF_ACCOUNT and CF_TOKEN enable optional Workers AI writing and independent review after candidate consent. AI_DAILY_LIMIT defaults to 12 requests. CF_UPGRADES=1 separately allows unsupported suggestion text to be sent to Workers AI to match supported settings. Avoid personal information in suggestions. Leave keys unset for local templates and no paid provider calls. Request limits are not billing guarantees. Enforce free-tier limits with each provider.
+BRAVE_KEY enables four additional searches per scan, capped at 25 queries per Melbourne day. Search results are transient. CF_ACCOUNT and CF_TOKEN enable optional Workers AI writing and independent review after candidate consent. AI_DAILY_LIMIT defaults to 12 requests. CF_UPGRADES=1 separately allows unsupported suggestion text to be sent to Workers AI to match supported settings. Avoid personal information in suggestions. Leave keys unset for local templates and no paid provider calls. Request limits are not billing guarantees. Enforce free-tier limits with each provider.
 
 ## In-app releases
 

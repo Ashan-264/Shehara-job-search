@@ -3,23 +3,43 @@ import { db } from "./db";
 import { publicURL } from "./discovery";
 import { relevant, today, type State, type Vacancy } from "./model";
 
+import { campaignQueries, dailyQueries, hasEnded } from "./scan-schedule";
+
 const terms = [
-  "town planner visa sponsorship Australia",
-  "statutory planner Australia",
-  "urban planner sponsorship Australia",
-  "development assessment planner Australia",
-  "town planning officer sponsorship Australia",
-  "strategic planner town planning Australia",
+  '"town planner" "visa sponsorship" Australia jobs',
+  '"statutory planner" "sponsorship" jobs Australia',
+  '"urban planner" "visa sponsorship" Australia careers',
+  '"development assessment planner" jobs Australia sponsorship',
+  '"planning officer" "town planning" visa sponsorship Australia',
+  '"strategic planner" "town planning" sponsorship Australia careers',
+  'intitle:"town planner" jobs Australia "482" OR "visa sponsorship"',
+  '"town planning" "employer sponsorship" planner Australia jobs',
 ];
 
-// A manual scan uses the same allowance as the schedule. Reserve before the API call.
-export function reserveJobSearch(s: State, now = Date.now()) {
-  const day = today(new Date(now));
-  const recent = (s.jobSearches ?? []).filter((t) => t > now - 31 * 86400000);
-  const calls = recent.filter((t) => today(new Date(t)) === day).length;
-  if (calls >= terms.length || recent.length >= 186) return null;
-  s.jobSearches = [...recent, now];
-  return terms[calls];
+// Manual and dry runs cannot borrow the remaining morning allowance.
+export function reserveJobSearch(s: State, claim?: number, now = new Date()) {
+  const plan = s.discovery;
+  const recent = (s.jobSearches ?? []).filter(
+    (t) => t > now.getTime() - 31 * 86400000,
+  );
+  if (recent.length >= 250) return null;
+  const reserved =
+    plan && hasEnded(plan, now) ? 0 : campaignQueries - (plan?.used ?? 0);
+  let index = 0;
+  if (claim !== undefined) {
+    if (
+      !plan ||
+      plan.claimedAt !== claim ||
+      plan.day !== today(now) ||
+      reserved <= 0 ||
+      plan.dayUsed >= dailyQueries
+    )
+      return null;
+    index = plan.dayUsed++;
+    plan.used++;
+  } else if (recent.length + reserved >= 250) return null;
+  s.jobSearches = [...recent, now.getTime()];
+  return terms[index];
 }
 
 const result = z.object({
@@ -95,25 +115,71 @@ export function googleJobs(raw: unknown): Vacancy[] {
   return jobs;
 }
 
-export async function searchGoogleJobs() {
+// The dedicated Google Jobs engine rejects gl=au. Use Australian Google
+// Search and inspect actual postings, never sponsorship text from snippets.
+export function searchResults(raw: unknown) {
+  const data = z
+    .object({
+      error: z.string().optional(),
+      organic_results: z.array(z.unknown()).optional(),
+      jobs_results: z.unknown().optional(),
+    })
+    .parse(raw);
+  if (
+    data.error &&
+    /hasn't returned any results|no results found/i.test(data.error)
+  )
+    return { links: [], vacancies: [] };
+  if (data.error || (!data.organic_results && !data.jobs_results))
+    throw Error("Job search unavailable");
+  const links = new Set<string>();
+  for (const row of data.organic_results ?? []) {
+    const result = z.object({ link: z.string().max(1400) }).safeParse(row);
+    if (!result.success) continue;
+    try {
+      const url = publicURL(result.data.link);
+      if (
+        /\.(pdf|docx?)$/i.test(url.pathname) ||
+        /(^|\.)google\.com(\.au)?$/.test(url.hostname)
+      )
+        continue;
+      url.hash = "";
+      links.add(url.href);
+    } catch {
+      /* Restricted or invalid link */
+    }
+  }
+  const listings = Array.isArray(data.jobs_results)
+    ? data.jobs_results
+    : (z.object({ jobs: z.array(z.unknown()) }).safeParse(data.jobs_results)
+        .data?.jobs ?? []);
+  return {
+    links: [...links],
+    vacancies: googleJobs({ jobs_results: listings }),
+  };
+}
+
+export async function searchJobAds(claim?: number) {
   const key = process.env.SERPAPI_KEY;
   if (!key) return null;
-  const term = await db((s) => reserveJobSearch(s));
+  const term = await db((s) => reserveJobSearch(s, claim));
   if (!term) return null;
   const query = new URLSearchParams({
-    engine: "google_jobs",
+    engine: "google",
     google_domain: "google.com.au",
     gl: "au",
     hl: "en",
     location: "Australia",
-    q: term,
+    q:
+      term +
+      " -site:seek.com.au -site:indeed.com -site:linkedin.com -site:councildirect.com.au",
     api_key: key,
   });
   const r = await fetch("https://serpapi.com/search.json?" + query, {
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(25000),
     redirect: "error",
     cache: "no-store",
   });
   if (!r.ok) throw Error("Job search unavailable");
-  return googleJobs(await r.json());
+  return searchResults(await r.json());
 }

@@ -146,6 +146,15 @@ export type State = {
   runs: string[];
   lastScan: string;
   scanStats?: Record<string, number>;
+  discovery?: {
+    start: string;
+    end: string;
+    day?: string;
+    lastMorning?: string;
+    claimedAt?: number;
+    used: number;
+    dayUsed: number;
+  };
   jobSearches?: number[];
   scanRequested: boolean;
   token?: string;
@@ -181,7 +190,6 @@ export type ClientState = Omit<State, "token" | "nylas" | "jobSearches"> & {
   live: boolean;
   brave: boolean;
   serp: boolean;
-  jobSearchCount: number;
   cloud: boolean;
   practice: boolean;
 };

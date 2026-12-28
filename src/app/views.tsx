@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { dailyQueries, campaignQueries, hasEnded } from "../lib/scan-schedule";
 import {
   Plus,
   Check,
@@ -560,24 +561,45 @@ export function Profile({ ctx: { s, run, edit } }: { ctx: Context }) {
 }
 export function Setup({ ctx: { s, run } }: { ctx: Context }) {
   const { owner, admin } = s.bio;
+  const plan = s.discovery;
   const [checking, setChecking] = useState(false);
   const [verified, setVerified] = useState(false);
   return (
     <div className="cards">
       <section className="card">
         <h3>Daily discovery</h3>
-        <p>
-          06:00, 09:00, 12:00, 15:00, 18:00 and 20:00 Melbourne time.
-          Australia-wide town planning with explicit sponsorship.
-        </p>
+        <b>
+          {s.practice
+            ? "Practice mode"
+            : !plan
+              ? "Waiting for schedule"
+              : hasEnded(plan)
+                ? "Automatic scans paused"
+                : "Daily at 6 am · Melbourne time"}
+        </b>
+        {plan && (
+          <p>
+            {fmt(plan.start)} – {fmt(plan.end)} · 31 mornings
+            {hasEnded(plan)
+              ? ". Manual scans are still available."
+              : ". Automatic scans pause after the last morning."}
+          </p>
+        )}
+        <p>Australia-wide town planning with explicit sponsorship.</p>
         <b>
           {Date.now() - (s.heartbeat || 0) < 60000
             ? "Worker online"
             : "Waiting for worker"}
         </b>
         <p>
-          Google Jobs via SerpApi · {s.serp ? "Configured" : "Key missing"} ·{" "}
-          {s.jobSearchCount}/6 daily searches
+          Google Search via SerpApi · {s.serp ? "Configured" : "Key missing"}
+          {s.serp && plan && (
+            <>
+              <br />
+              {dailyQueries} searches per morning · {plan.used}/
+              {campaignQueries} scheduled searches used
+            </>
+          )}
         </p>
         <p>
           Brave Search · {s.brave ? "Connected" : "Key missing"} ·{" "}

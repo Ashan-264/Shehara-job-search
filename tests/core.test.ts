@@ -193,7 +193,19 @@ test("PDF and DOCX outputs", async () => {
   assert.equal((await file("Sample", true)).subarray(0, 2).toString(), "PK");
 });
 
-import { googleJobs, reserveJobSearch } from "../src/lib/job-search";
+import {
+  googleJobs,
+  reserveJobSearch,
+  searchResults,
+} from "../src/lib/job-search";
+import {
+  newSchedule,
+  claimMorning,
+  finishMorning,
+  hasEnded,
+  morningDue,
+  morningCron,
+} from "../src/lib/scan-schedule";
 import {
   authorizationUrl,
   checkNylasSetup,
@@ -243,17 +255,86 @@ test("Google Jobs requires a usable application link and passes all listings thr
   assert.throws(() => googleJobs({ error: "Auth error" }));
 });
 
-test("Google Jobs quotas share six daily queries with manual scans and enforce a rolling cap", () => {
-  const s = practiceState();
-  const now = Date.now();
-  assert.equal(
-    new Set(Array.from({ length: 6 }, () => reserveJobSearch(s, now))).size,
-    6,
+test("Australian search uses original web links, drops snippets and restricted pages", () => {
+  const result = searchResults({
+    organic_results: [
+      {
+        link: "https://careers.example.org/job/a#here",
+        snippet: "Visa sponsorship available.",
+      },
+      { link: "https://careers.example.org/job/a#same" },
+      { link: "https://www.seek.com.au/job/123" },
+      { link: "https://127.0.0.1/job" },
+      { link: "https://jobs.example.org/role.pdf" },
+      null,
+    ],
+  });
+  assert.deepEqual(result, {
+    links: ["https://careers.example.org/job/a"],
+    vacancies: [],
+  });
+  assert.deepEqual(
+    searchResults({
+      error: "Google hasn't returned any results for this query.",
+    }),
+    { links: [], vacancies: [] },
   );
-  assert.equal(reserveJobSearch(s, now), null);
-  s.jobSearches = Array(186).fill(now - 2 * 86400000);
-  assert.equal(reserveJobSearch(s, now), null);
-  assert.ok(reserveJobSearch(s, now + 31 * 86400000));
+  assert.throws(() => searchResults({ error: "Invalid account" }));
+});
+
+test("31 Melbourne mornings use 248 unique daily slots and leave two test searches", () => {
+  assert.equal(morningCron, "0 6 * * *");
+  const s = practiceState();
+  const setup = new Date("2026-12-28T15:00:00Z");
+  s.discovery = newSchedule(setup);
+  assert.equal(s.discovery.start, "2026-12-29");
+  assert.equal(s.discovery.end, "2027-01-28");
+  assert.ok(reserveJobSearch(s, undefined, setup));
+  assert.ok(reserveJobSearch(s, undefined, setup));
+  assert.equal(reserveJobSearch(s, undefined, setup), null);
+  for (let day = 0; day < 31; day++) {
+    const now = new Date(Date.parse("2026-12-28T19:00:00Z") + day * 86400000);
+    const at = now.getTime();
+    assert.equal(morningDue(s.discovery, new Date(at - 1)), false);
+    assert.ok(claimMorning(s.discovery, now));
+    assert.equal(claimMorning(s.discovery, now), false);
+    const terms = Array.from({ length: 8 }, () => reserveJobSearch(s, at, now));
+    assert.equal(new Set(terms).size, 8);
+    assert.ok(terms.every(Boolean));
+    assert.equal(reserveJobSearch(s, at, now), null);
+    finishMorning(s.discovery, at);
+    assert.equal(morningDue(s.discovery, new Date(at + 3600000)), false);
+    // Simulated worker restart from persisted state.
+    s.discovery = structuredClone(s.discovery);
+  }
+  assert.equal(s.discovery.used, 248);
+  assert.equal(s.jobSearches?.length, 250);
+  assert.ok(hasEnded(s.discovery, new Date("2027-01-27T19:01:00Z")));
+  assert.equal(
+    claimMorning(s.discovery, new Date("2027-01-28T19:00:00Z")),
+    false,
+  );
+});
+
+test("Melbourne schedule follows daylight saving, recovers a missed start and preserves the daily budget", () => {
+  const s = practiceState();
+  const plan = (s.discovery = newSchedule(new Date("2026-10-01T22:00:00Z")));
+  assert.equal(plan.start, "2026-10-03");
+  assert.equal(morningDue(plan, new Date("2026-10-02T19:59:59Z")), false);
+  assert.ok(morningDue(plan, new Date("2026-10-02T20:00:00Z")));
+  assert.equal(morningDue(plan, new Date("2026-10-03T18:59:59Z")), false);
+  assert.ok(morningDue(plan, new Date("2026-10-03T19:00:00Z")));
+  const late = new Date("2026-10-03T21:30:00Z");
+  assert.ok(claimMorning(plan, late));
+  const claim = plan.claimedAt!;
+  assert.ok(reserveJobSearch(s, claim, late));
+  const retry = new Date(late.getTime() + 30 * 60000);
+  assert.ok(claimMorning(plan, retry));
+  assert.equal(reserveJobSearch(s, claim, retry), null);
+  assert.equal(plan.dayUsed, 1);
+  finishMorning(plan, claim);
+  assert.equal(plan.claimedAt, retry.getTime());
+  assert.equal(morningDue(plan, new Date("2026-12-01T01:00:00Z")), false);
 });
 
 test("Nylas checks the owner and grant, sends only the approved payload and handles uncertain responses", async (t) => {

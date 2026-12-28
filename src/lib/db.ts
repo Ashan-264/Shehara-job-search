@@ -14,7 +14,6 @@ import {
   type Member,
   type ClientState,
   later,
-  today,
 } from "./model";
 const globals = globalThis as typeof globalThis & { careerPool?: pg.Pool };
 const pool = () =>
@@ -205,9 +204,6 @@ export function snapshot(s: State, m: Member, practice = false): ClientState {
     live: !practice && live(s),
     brave: !!process.env.BRAVE_KEY,
     serp: !!process.env.SERPAPI_KEY,
-    jobSearchCount: (jobSearches ?? []).filter(
-      (t) => today(new Date(t)) === today(),
-    ).length,
     cloud: !!(process.env.CF_TOKEN && process.env.CF_ACCOUNT),
     practice,
   };

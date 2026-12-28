@@ -444,7 +444,11 @@ export default function App({ initial }: { initial: ClientState }) {
     ["Verify work rights", s.profile.verified, () => go(7)],
     ["Connect Outlook", s.mail, () => go(9)],
   ];
-  const busyScan = s.scanRequested;
+  const busyScan =
+    s.scanRequested ||
+    !!(
+      s.discovery?.claimedAt && Date.now() - s.discovery.claimedAt < 1_600_000
+    );
   const ship = s.me.email === admin || s.me.ship;
   return (
     <div className={"shell " + prefs.accent + " " + prefs.density}>
