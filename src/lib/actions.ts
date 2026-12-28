@@ -213,13 +213,6 @@ export function change(s: State, m: Member, c: Cmd) {
     audit(s, m.email, "Updated profile");
     return;
   }
-  if (op === "disconnect") {
-    check(m.email === owner);
-    delete s.token;
-    undoApprovals(s);
-    audit(s, m.email, "Disconnected Outlook");
-    return;
-  }
   if (op === "watch") {
     const w = z.object({ name: text, url: optional }).parse(value);
     s.watch = [w, ...s.watch.filter((x) => x.name !== w.name)];

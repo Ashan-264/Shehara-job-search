@@ -559,7 +559,9 @@ export function Profile({ ctx: { s, run, edit } }: { ctx: Context }) {
   );
 }
 export function Setup({ ctx: { s, run } }: { ctx: Context }) {
-  const { owner } = s.bio;
+  const { owner, admin } = s.bio;
+  const [checking, setChecking] = useState(false);
+  const [verified, setVerified] = useState(false);
   return (
     <div className="cards">
       <section className="card">
@@ -574,6 +576,10 @@ export function Setup({ ctx: { s, run } }: { ctx: Context }) {
             : "Waiting for worker"}
         </b>
         <p>
+          Google Jobs via SerpApi · {s.serp ? "Configured" : "Key missing"} ·{" "}
+          {s.jobSearchCount}/6 daily searches
+        </p>
+        <p>
           Brave Search · {s.brave ? "Connected" : "Key missing"} ·{" "}
           {s.usage.search}/25 daily searches
         </p>
@@ -583,27 +589,107 @@ export function Setup({ ctx: { s, run } }: { ctx: Context }) {
         </p>
       </section>
       <section className="card">
-        <h3>Outlook</h3>
+        <h3>Application email</h3>
         <p>
-          {owner} · {s.mail ? "Connected" : "Disconnected"}
+          {owner} ·{" "}
+          {s.mail
+            ? "Connected via " + s.mailProvider
+            : s.revoking
+              ? "Disconnection pending"
+              : s.mailProvider
+                ? "Check server configuration"
+                : "Disconnected"}
         </p>
+        <b>
+          Nylas ·{" "}
+          {verified
+            ? "Setup verified"
+            : s.nylasReady
+              ? "Configured"
+              : "Setup required"}
+        </b>
+        {!s.practice && [admin, owner].includes(s.me.email) && s.nylasReady && (
+          <p>
+            <button
+              disabled={checking}
+              onClick={async () => {
+                setChecking(true);
+                setVerified(await run("checkNylas"));
+                setChecking(false);
+              }}
+            >
+              {checking ? "Checking…" : "Check Nylas setup"}
+            </button>
+          </p>
+        )}
+        {s.preview && (
+          <p>
+            Preview cannot connect a mailbox or send emails. The candidate
+            connects Outlook in the live workspace after signing in with
+            Microsoft.
+          </p>
+        )}
+        {!s.microsoftReady && !s.practice && (
+          <p>Microsoft sign-in needs a client ID and secret on the server.</p>
+        )}
         <p>
           {s.live
-            ? "Individual approval required"
+            ? "Every message requires separate approval and confirmation."
             : "Sending is off. Live mode requires a seven-day trial, server opt-in, verified work rights and candidate consent."}
         </p>
         {s.me.email === owner &&
           !s.practice &&
-          (s.mail ? (
-            <button onClick={() => run("disconnect")}>Disconnect</button>
+          !s.preview &&
+          (s.mailProvider ? (
+            <button
+              onClick={() => {
+                if (
+                  confirm(
+                    "Disconnect Outlook and clear outstanding approvals? A Nylas connection will also be revoked in Nylas.",
+                  )
+                )
+                  void run("disconnect", true);
+              }}
+            >
+              {s.revoking ? "Retry disconnect" : "Disconnect"}
+            </button>
           ) : (
-            <a className="btn" href="/api/auth/microsoft?mail=1">
-              Connect Outlook
-            </a>
+            <>
+              {s.nylasReady && (
+                <>
+                  <p>
+                    Nylas requests Microsoft permission to read, modify and send
+                    mail. Fieldwork uses it to verify the mailbox and send
+                    approved documents. Choose only the candidate’s Outlook
+                    account.
+                  </p>
+                  <a className="btn primary" href="/api/nylas/start">
+                    Connect Outlook via Nylas
+                  </a>
+                </>
+              )}
+              {s.microsoftReady && (
+                <p>
+                  <a className="btn" href="/api/auth/microsoft?mail=1">
+                    Connect directly via Microsoft
+                  </a>
+                </p>
+              )}
+            </>
           ))}
       </section>
       <section className="card">
         <h3>Scan history</h3>
+        {s.scanStats && (
+          <details>
+            <summary>Latest scan breakdown</summary>
+            {Object.entries(s.scanStats).map(([label, count]) => (
+              <p key={label}>
+                {label} · <b>{count}</b>
+              </p>
+            ))}
+          </details>
+        )}
         {s.runs.slice(0, 8).map((x) => (
           <p key={x}>{x}</p>
         ))}

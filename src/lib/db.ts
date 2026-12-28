@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
+import { nylasConfig } from "./nylas-config";
 import {
   bio,
   fresh,
@@ -13,6 +14,7 @@ import {
   type Member,
   type ClientState,
   later,
+  today,
 } from "./model";
 const globals = globalThis as typeof globalThis & { careerPool?: pg.Pool };
 const pool = () =>
@@ -175,7 +177,13 @@ export function live(s: State) {
   );
 }
 export function snapshot(s: State, m: Member, practice = false): ClientState {
-  const { token, ...data } = s;
+  const { token, nylas, jobSearches, ...data } = s;
+  const config = nylasConfig();
+  const nylasReady =
+    !!config &&
+    (!nylas ||
+      (config.clientId === nylas.clientId && config.region === nylas.region));
+  const microsoftReady = !!(process.env.MS_ID && process.env.MS_SECRET);
   const strip = ({ subject, ...rest }: Member) => ({
     ...rest,
     linked: !!subject,
@@ -187,9 +195,19 @@ export function snapshot(s: State, m: Member, practice = false): ClientState {
     members: m.email === admin || m.email === owner ? s.members.map(strip) : [],
     audit: m.email === admin || m.email === owner ? s.audit : [],
     preview: preview(),
-    mail: !!token,
+    mail: nylas
+      ? nylasReady && !nylas.revoking && !token
+      : !!token && microsoftReady,
+    mailProvider: nylas ? "Nylas" : token ? "Microsoft" : null,
+    revoking: !!nylas?.revoking,
+    nylasReady,
+    microsoftReady,
     live: !practice && live(s),
     brave: !!process.env.BRAVE_KEY,
+    serp: !!process.env.SERPAPI_KEY,
+    jobSearchCount: (jobSearches ?? []).filter(
+      (t) => today(new Date(t)) === today(),
+    ).length,
     cloud: !!(process.env.CF_TOKEN && process.env.CF_ACCOUNT),
     practice,
   };

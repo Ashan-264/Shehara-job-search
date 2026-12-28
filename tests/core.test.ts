@@ -146,6 +146,8 @@ test("profile verification, delegation, version and duplicate protections", () =
 test("private addresses and restricted job boards rejected before fetching", () => {
   for (const url of [
     "http://localhost",
+    "https://127.0.0.1/test",
+    "https://www.councildirect.com.au/jobs",
     "https://www.seek.com.au/job",
     "https://user:pass@foo.example.com",
     "https://a.example.com:9000/",
@@ -189,4 +191,222 @@ test("controlled deployment and practice read schema", () => {
 test("PDF and DOCX outputs", async () => {
   assert.equal((await file("Sample")).subarray(0, 4).toString(), "%PDF");
   assert.equal((await file("Sample", true)).subarray(0, 2).toString(), "PK");
+});
+
+import { googleJobs, reserveJobSearch } from "../src/lib/job-search";
+import {
+  authorizationUrl,
+  checkNylasSetup,
+  exchangeGrant,
+  prepareNylas,
+  revokeGrant,
+  verifyGrant,
+} from "../src/lib/nylas";
+import { approvedDelivery } from "../src/lib/delivery";
+import { draft } from "../src/lib/model";
+
+test("Google Jobs requires a usable application link and passes all listings through the sponsorship gate", () => {
+  const row = {
+    title: "Graduate Town Planner",
+    company_name: "Banksia",
+    location: "Melbourne VIC, Australia",
+    description:
+      "Town planning and GIS mapping for local development applications. Visa sponsorship available.",
+    apply_options: [
+      { link: "https://www.seek.com.au/job/245" },
+      { link: "https://banksia.example.org/jobs/123" },
+    ],
+  };
+  const jobs = googleJobs({
+    jobs_results: [
+      null,
+      row,
+      { ...row, location: "Victoria, Canada" },
+      { ...row, title: "Financial Planner" },
+      { ...row, apply_options: [{ link: "http://localhost" }] },
+      {
+        ...row,
+        description: "Town planning role. Visa sponsorship is not available.",
+      },
+    ],
+  });
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[0].url, row.apply_options[1].link);
+  const ready = draft(jobs[0], practiceState().profile);
+  assert.equal(ready.stage, "Draft");
+  assert.match(ready.docs.letter, /Banksia/);
+  assert.throws(() => assess(jobs[1]), /sponsorship/);
+  assert.deepEqual(
+    googleJobs({ error: "Google hasn't returned any results for this query." }),
+    [],
+  );
+  assert.throws(() => googleJobs({ error: "Auth error" }));
+});
+
+test("Google Jobs quotas share six daily queries with manual scans and enforce a rolling cap", () => {
+  const s = practiceState();
+  const now = Date.now();
+  assert.equal(
+    new Set(Array.from({ length: 6 }, () => reserveJobSearch(s, now))).size,
+    6,
+  );
+  assert.equal(reserveJobSearch(s, now), null);
+  s.jobSearches = Array(186).fill(now - 2 * 86400000);
+  assert.equal(reserveJobSearch(s, now), null);
+  assert.ok(reserveJobSearch(s, now + 31 * 86400000));
+});
+
+test("Nylas checks the owner and grant, sends only the approved payload and handles uncertain responses", async (t) => {
+  const env = process.env;
+  process.env = {
+    ...env,
+    APP_ORIGIN: "https://careers.example.org",
+    NYLAS_CLIENT_ID: "test-app",
+    NYLAS_API_KEY: "test-secret",
+    NYLAS_REGION: "eu",
+    LOCAL_PREVIEW: "0",
+    ENABLE_SEND: "1",
+  };
+  t.after(() => {
+    process.env = env;
+  });
+  const url = new URL(authorizationUrl("opaque-state"));
+  assert.equal(url.origin, "https://api.eu.nylas.com");
+  assert.equal(url.searchParams.get("state"), "opaque-state");
+  assert.equal(url.searchParams.get("provider"), "microsoft");
+  assert.equal(url.searchParams.get("scope"), "Mail.ReadWrite Mail.Send");
+  assert.equal(
+    url.searchParams.get("redirect_uri"),
+    "https://careers.example.org/api/nylas/callback",
+  );
+  assert.equal(url.href.includes("test-secret"), false);
+  let sends = 0,
+    revokes = 0;
+  const grant = {
+    id: "private-grant",
+    email: owner,
+    provider: "microsoft",
+    grant_status: "valid",
+    scope: ["Mail.ReadWrite", "Mail.Send"],
+  };
+  const fake = t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string, init: RequestInit) => {
+      const uri = new URL(input);
+      assert.equal(uri.origin, url.origin);
+      assert.equal(init.redirect, "error");
+      if (uri.pathname === "/v3/connect/token") {
+        assert.equal(
+          JSON.parse(String(init.body)).client_secret,
+          "test-secret",
+        );
+        return Response.json({
+          grant_id: grant.id,
+          provider: grant.provider,
+          email: grant.email,
+        });
+      }
+      assert.equal(
+        new Headers(init.headers).get("authorization"),
+        "Bearer test-secret",
+      );
+      if (uri.pathname === "/v3/applications")
+        return Response.json({ data: { application_id: "test-app" } });
+      if (uri.pathname === "/v3/applications/redirect-uris")
+        return Response.json({
+          data: [{ url: url.searchParams.get("redirect_uri") }],
+        });
+      if (uri.pathname === "/v3/connectors")
+        return Response.json({
+          data: [{ provider: "microsoft", scope: grant.scope }],
+        });
+      if (uri.pathname === "/v3/grants/private-grant/messages/send") {
+        sends++;
+        assert.equal(init.method, "POST");
+        assert.deepEqual(JSON.parse(String(init.body)), {
+          subject: "Application",
+          body: "Hello &lt;team&gt; &amp; HR<br>Regards",
+          to: [{ email: "hr@example.org" }],
+          attachments: [
+            {
+              filename: "letter.pdf",
+              content_type: "application/pdf",
+              content: "cGRm",
+            },
+          ],
+        });
+        return Response.json({ data: sends === 1 ? { id: "message" } : {} });
+      }
+      assert.equal(uri.pathname, "/v3/grants/private-grant");
+      if (init.method === "DELETE") {
+        revokes++;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({ data: grant });
+    },
+  );
+  await checkNylasSetup();
+  const s = practiceState(),
+    [root, candidate] = s.members;
+  s.nylas = await exchangeGrant("code");
+  const publicState = snapshot(s, root);
+  assert.equal(publicState.mailProvider, "Nylas");
+  assert.ok(!JSON.stringify(publicState).includes("private-grant"));
+  assert.ok(!("nylas" in publicState) && !("token" in publicState));
+  const mail = {
+    subject: "Application",
+    text: "Hello <team> & HR\nRegards",
+    to: "hr@example.org",
+    files: [{ name: "letter.pdf", contentBytes: "cGRm" }],
+  };
+  grant.email = "wrong@example.org";
+  await assert.rejects(() => prepareNylas(s.nylas!, mail));
+  grant.email = owner;
+  grant.provider = "google";
+  await assert.rejects(() => verifyGrant(s.nylas!));
+  grant.provider = "microsoft";
+  grant.grant_status = "invalid";
+  await assert.rejects(() => verifyGrant(s.nylas!));
+  grant.grant_status = "valid";
+  await assert.rejects(() =>
+    prepareNylas(s.nylas!, { ...mail, text: "a".repeat(3000000) }),
+  );
+  assert.equal(sends, 0);
+  const j = s.jobs[0];
+  j.docs.to = mail.to;
+  s.profile.verified = true;
+  s.profile.expiry = later(10);
+  s.profile.rights = "Test";
+  const c = command.parse({
+    op: "send",
+    id: j.id,
+    rev: j.revision,
+    value: true,
+  });
+  const u = identity(candidate);
+  assert.throws(() => approvedDelivery(s, c, u));
+  s.created -= 8 * 86400000;
+  assert.throws(() => approvedDelivery(s, c, u));
+  approve(s, j, candidate);
+  assert.throws(() => approvedDelivery(s, { ...c, practice: true }, u));
+  assert.throws(() => approvedDelivery(s, { ...c, value: false }, u));
+  assert.throws(() => approvedDelivery(s, c, identity(root)));
+  assert.throws(() => approvedDelivery(s, { ...c, rev: j.revision + 1 }, u));
+  s.nylas.revoking = true;
+  assert.throws(() => approvedDelivery(s, c, u));
+  delete s.nylas.revoking;
+  const connection = approvedDelivery(s, c, u).nylas!;
+  const deliver = await prepareNylas(connection, mail);
+  assert.equal(sends, 0);
+  assert.equal(await deliver(), true);
+  assert.equal(sends, 1);
+  assert.equal(await (await prepareNylas(connection, mail))(), false);
+  j.stage = "Sending";
+  assert.throws(() => approvedDelivery(s, c, u));
+  await revokeGrant(connection);
+  assert.equal(revokes, 1);
+  assert.ok(fake.mock.callCount() > 8);
+  process.env.NYLAS_REGION = "untrusted";
+  assert.throws(() => authorizationUrl("state"));
 });

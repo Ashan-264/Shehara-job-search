@@ -6,85 +6,14 @@ import {
   snapshot,
   preview,
   requireMember,
-  audit,
-  live,
-  type Identity,
 } from "../../../lib/db";
-import { session, checkPost, outlook } from "../../../lib/auth";
-import {
-  command,
-  change,
-  save,
-  validateSend,
-  type Cmd,
-} from "../../../lib/actions";
-import { attachments, canEdit, owner, today } from "../../../lib/model";
-import { file } from "../../../lib/files";
+import { session, checkPost } from "../../../lib/auth";
+import { command, change, save } from "../../../lib/actions";
+import { admin, canEdit, owner } from "../../../lib/model";
+import { send, disconnect } from "../../../lib/delivery";
+import { checkNylasSetup } from "../../../lib/nylas";
 import { page, parseJob, research } from "../../../lib/discovery";
 import { refine } from "../../../lib/ai";
-async function send(c: Cmd, u: Identity) {
-  check(!preview() && !c.practice && c.value === true);
-  const before = await db(
-    (s) => {
-      const m = requireMember(s, u),
-        j = s.jobs.find((x) => x.id === c.id);
-      check(j && j.revision === c.rev && j.docs.to && live(s) && s.token);
-      validateSend(s, j, m);
-      return { j, token: s.token };
-    },
-    false,
-    true,
-  );
-  const auth = await outlook(before.token);
-  const d = before.j.docs;
-  const files = await Promise.all(
-    attachments(d).map(async (k) => ({
-      "@odata.type": "#microsoft.graph.fileAttachment",
-      name: k + ".pdf",
-      contentType: "application/pdf",
-      contentBytes: (await file(d[k as keyof typeof d] as string)).toString(
-        "base64",
-      ),
-    })),
-  );
-  await db((s) => {
-    const m = requireMember(s, u),
-      j = s.jobs.find((x) => x.id === c.id);
-    check(j && j.revision === c.rev && live(s) && s.token === before.token);
-    validateSend(s, j, m);
-    s.token = auth.refresh;
-    j.stage = "Sending";
-    j.sent = today();
-    audit(s, u.email, "Sending " + j.id);
-  });
-  let accepted = false;
-  try {
-    const r = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + auth.bearer,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        message: {
-          subject: "Application · " + before.j.title,
-          body: { contentType: "Text", content: d.email },
-          toRecipients: [{ emailAddress: { address: d.to } }],
-          attachments: files,
-        },
-        saveToSentItems: true,
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
-    accepted = r.status === 202;
-  } finally {
-    await db((s) => {
-      const j = s.jobs.find((x) => x.id === c.id)!;
-      j.stage = accepted ? "Accepted" : "Check receipt";
-      audit(s, u.email, j.stage + " · " + j.id);
-    });
-  }
-}
 export async function POST(req: Request) {
   try {
     checkPost(req);
@@ -97,7 +26,12 @@ export async function POST(req: Request) {
     const read = () =>
       db((s) => snapshot(s, requireMember(s, u), c.practice), c.practice, true);
     if (c.op === "send") await send(c, u);
-    else if (["extract", "research", "refine"].includes(c.op)) {
+    else if (c.op === "disconnect") await disconnect(c, u);
+    else if (c.op === "checkNylas") {
+      const s = await read();
+      check(!c.practice && [admin, owner].includes(s.me.email));
+      await checkNylasSetup();
+    } else if (["extract", "research", "refine"].includes(c.op)) {
       const s = await read();
       check(canEdit(s.me) && !c.practice);
       if (c.op === "extract") {

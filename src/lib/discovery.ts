@@ -12,7 +12,8 @@ export function publicURL(raw: string) {
     u.username ||
     u.password ||
     !u.hostname.includes(".") ||
-    /(^|\.)(localhost|local|internal|test|invalid|example|seek\.com\.au|linkedin\.com|indeed\.com|indeed\.com\.au)$/i.test(
+    ip.isValid(u.hostname) ||
+    /(^|\.)(localhost|local|internal|test|invalid|example|seek\.com\.au|linkedin\.com|indeed\.com|indeed\.com\.au|councildirect\.com\.au)\.?$/i.test(
       u.hostname,
     )
   )
@@ -255,7 +256,7 @@ export async function board(url: string): Promise<Vacancy[]> {
 }
 export async function search(query: string) {
   const r = await fetch(
-    "https://api.search.brave.com/res/v1/web/search?country=AU&count=8&q=" +
+    "https://api.search.brave.com/res/v1/web/search?country=AU&count=12&q=" +
       encodeURIComponent(query),
     {
       headers: { "X-Subscription-Token": process.env.BRAVE_KEY! },

@@ -1,4 +1,6 @@
-# Fieldwork
+# Shehara-job-search
+
+## Fieldwork
 
 A private workspace for an Australian town planning job search. Fieldwork checks the wording of each role for an explicit sponsorship offer, helps a graduate assemble evidence and drafts, and tracks the results of applications and networking.
 
@@ -22,7 +24,7 @@ Preview uses its own encrypted workspace and a single local test identity. It ca
 - Open **Job feed** or import an original listing by URL or pasted text. Include an Australian location, the job title, employer and the unmodified advertisement. Check the closing date. Matching is conservative and can miss valid ads or misunderstand wording. Verify the source before applying.
 - **Review queue** provides an editable résumé, cover letter, criteria, work samples, screening answers, email and check results. Compare the fit score to the actual role requirements. Scores do not predict interviews or verify visa eligibility.
 - **Profile & portfolio** provides three résumé exports and a project portfolio. Rebuild existing drafts after changing the profile. Edits invalidate approvals. Store only material the candidate is authorised to use.
-- **Applications** supports manual outcome tracking, follow-up prompts and mock interview practice. An Outlook acceptance indicates handoff to Microsoft. Verify uncertain submissions with the mailbox before recording an outcome. The app does not read replies.
+- **Applications** supports manual outcome tracking, follow-up prompts and mock interview practice. An Accepted status means Microsoft or Nylas acknowledged the request. Check Sent Items for delivery issues. Check receipt means the result was uncertain. Do not retry until you verify the mailbox. The app does not read replies.
 - **Networking** lists upcoming Melbourne or Victorian online events found on the PIA calendar. Save events, export calendar files and record contacts. Additional organisers can be added as individual events. Distances are user-entered.
 - **Insights** separates early results from applications at least 28 days old. Compare groups with sufficient volume before changing strategy.
 
@@ -35,11 +37,23 @@ Preview uses its own encrypted workspace and a single local test identity. It ca
 5. The candidate verifies work conditions and expiry, connects their mailbox in Settings and explicitly delegates approval in Accounts. A delegated approver can send individually approved revisions from that mailbox. The administrator has no automatic send permission. Sending also requires ENABLE_SEND=1, a seven-day live workspace trial, a current approval from the person sending and a separate send action. Use the advertised recipient only.
 6. For portals that allow form assistance, run `npm run extension` and load the extension directory unpacked in Chrome or Edge. Copy prefill in Review, paste it into the extension on the same hostname and check the highlighted fields. Complete remaining questions, documents, consent and submission manually. Do not automate restricted portals.
 
+## Outlook through Nylas
+
+1. Set up Microsoft sign-in as above. Nylas authorises mailbox access separately from workspace sign-in. Keep ENABLE_SEND=0 during setup. Preview can verify the integration but cannot connect a mailbox or send.
+2. Use a dedicated [Nylas application](https://developer.nylas.com/docs/v3/getting-started/dashboard/). Set NYLAS_CLIENT_ID, NYLAS_API_KEY and NYLAS_REGION (`us` or `eu`) in the private server environment. Register `APP_ORIGIN/api/nylas/callback` as a web callback, for example `http://127.0.0.1:3415/api/nylas/callback` for loopback testing. Use HTTPS on a hosted site. Restart and choose **Settings → Check Nylas setup** as the owner or administrator. This checks application configuration without reading or sending messages.
+3. The [Microsoft connector](https://developer.nylas.com/docs/cookbook/use-cases/build/microsoft-oauth-scopes/) needs Mail.ReadWrite and Mail.Send. Nylas receives access to the mailbox and processes the approved documents. Review the consent screen. Use direct Microsoft delivery if these permissions are too broad.
+4. In the live workspace the signed-in candidate chooses **Settings → Connect Outlook via Nylas** and consents with the exact candidate account. A mismatch is rejected. Remove any unintended grants in Nylas. Only the encrypted workspace holds the grant ID. The API key can access accounts in its application. Rotate it immediately if exposed.
+5. Choose a single sending connection. Disconnecting Nylas disables sending immediately and revokes the grant. Retry a pending disconnection if necessary. Changing the connection clears pending approvals. The send button requires approval of that revision by the same user. An uncertain outcome never triggers an automatic retry or another provider. Nylas messages are limited to 3 MB including base64 attachments.
+
 ## Sources and optional providers
 
 The worker uses pg-boss and Melbourne time. Scheduled scans run at 06:00, 09:00, 12:00, 15:00, 18:00 and 20:00. Manual scans queue through PostgreSQL. Run `node --import tsx src/worker.ts --once` to run a single scan.
 
 The included adapters cover Planning Jobs, PIA event cards and selected SmartRecruiters public postings. Employers accepts permitted public career page URLs, or JSON listings from api.lever.co, api.ashbyhq.com and boards-api.greenhouse.io. Check publisher terms before use. The importer does not log in to job boards, defeat access controls or guarantee exhaustive coverage. If a site blocks extraction, paste an authorised copy. Empty feed days are normal.
+
+SERPAPI_KEY enables [Google Jobs through SerpApi](https://serpapi.com/google-jobs-api). Use the free plan, verify the account and save the API key only in .env. Restart the worker and web app. Scheduled and manual scans share one search per run, six per Melbourne day and at most 186 in a rolling 31-day window per workspace. Use one workspace per key or monitor combined usage in the provider dashboard. The worker rotates planning queries and checks the returned description for explicit sponsorship. Listings without a usable application link are excluded. Confirm the original advert, deadline and terms before approval.
+
+Open **Settings → Scan history → Latest scan breakdown** to see per-source results, excluded links and rejection reasons. The single-run command prints the breakdown too. Page failures can include unavailable listings, publisher restrictions or an unreadable site policy. One inaccessible source does not block the others.
 
 BRAVE_KEY enables broader discovery with a cap of 25 queries a day. Search results are transient. CF_ACCOUNT and CF_TOKEN enable optional Workers AI writing and independent review after candidate consent. AI_DAILY_LIMIT defaults to 12 requests. CF_UPGRADES=1 separately allows unsupported suggestion text to be sent to Workers AI to match supported settings. Avoid personal information in suggestions. Leave keys unset for local templates and no paid provider calls. Request limits are not billing guarantees. Enforce free-tier limits with each provider.
 

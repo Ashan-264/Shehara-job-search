@@ -145,8 +145,16 @@ export type State = {
   audit: string[];
   runs: string[];
   lastScan: string;
+  scanStats?: Record<string, number>;
+  jobSearches?: number[];
   scanRequested: boolean;
   token?: string;
+  nylas?: {
+    grantId: string;
+    clientId: string;
+    region: string;
+    revoking?: boolean;
+  };
   created: number;
   rev: number;
   usage: { date: string; search: number; ai: number };
@@ -161,13 +169,19 @@ export type Bio = {
   degree: string;
   projects: { name: string; date: string; text: string }[];
 };
-export type ClientState = Omit<State, "token"> & {
+export type ClientState = Omit<State, "token" | "nylas" | "jobSearches"> & {
   bio: Bio;
   me: Member;
   preview: boolean;
   mail: boolean;
+  mailProvider: "Nylas" | "Microsoft" | null;
+  revoking: boolean;
+  nylasReady: boolean;
+  microsoftReady: boolean;
   live: boolean;
   brave: boolean;
+  serp: boolean;
+  jobSearchCount: number;
   cloud: boolean;
   practice: boolean;
 };

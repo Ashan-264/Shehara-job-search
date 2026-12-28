@@ -11,8 +11,10 @@ import {
   parseJob,
   search,
   resetRules,
+  publicURL,
 } from "./lib/discovery";
 import { refine, quota } from "./lib/ai";
+import { searchGoogleJobs } from "./lib/job-search";
 const boss = new PgBoss(process.env.DATABASE_URL!);
 boss.on("error", (e) => console.error(e.message));
 const queue = "fieldwork-scan";
@@ -25,16 +27,31 @@ async function scan() {
   const events: EventItem[] = [],
     vacancies: Vacancy[] = [],
     links = new Set<string>();
+  const stats = new Map<string, number>();
+  const count = (name: string, n = 1) =>
+    stats.set(name, (stats.get(name) || 0) + n);
   let failed = 0,
+    skipped = 0,
     added = 0;
-  async function attempt(fn: () => Promise<void>) {
+  async function attempt(source: string, fn: () => Promise<void | false>) {
     try {
-      await fn();
-    } catch {
-      failed++;
+      if ((await fn()) !== false) count(source + " OK");
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        /^(Cannot verify site policy|Publisher restricts access|Page unavailable|Page too large|Long crawl delay|Too many redirects)$/.test(
+          error.message,
+        )
+      ) {
+        count(error.message);
+        skipped++;
+      } else {
+        count(source + " failed");
+        failed++;
+      }
     }
   }
-  await attempt(async () => {
+  await attempt("PIA events", async () => {
     events.push(
       ...parseEvents(
         await page(
@@ -43,16 +60,24 @@ async function scan() {
       ),
     );
   });
-  for (const org of ["AECOM", "EgisGroup", "TurnerTownsend"])
-    await attempt(async () => {
-      vacancies.push(...(await planningBoard(org)));
+  for (const org of [
+    "AECOM",
+    "AECOM2",
+    "Ramboll3",
+    "EgisGroup",
+    "TurnerTownsend",
+  ])
+    await attempt(org, async () => {
+      const listings = await planningBoard(org);
+      count("Employer API planning listings", listings.length);
+      vacancies.push(...listings);
     });
   for (const url of [
     "https://planningjobs.com.au/jobs?keyword=planner",
     "https://planningjobs.com.au/jobs?keyword=planning",
     ...start.watch.map((x) => x.url).filter(Boolean),
   ])
-    await attempt(async () => {
+    await attempt("Job boards", async () => {
       if (
         /^https:\/\/(api\.lever\.co|api\.ashbyhq\.com|boards-api\.greenhouse\.io)\//.test(
           url,
@@ -61,6 +86,17 @@ async function scan() {
         vacancies.push(...(await board(url)));
       else jobLinks(await page(url), url).forEach((x) => links.add(x));
     });
+  if (process.env.SERPAPI_KEY) {
+    await attempt("Google Jobs", async () => {
+      const jobs = await searchGoogleJobs();
+      if (!jobs) {
+        count("Google Jobs daily or monthly limit reached");
+        return false;
+      }
+      count("Google Jobs planning listings", jobs.length);
+      vacancies.push(...jobs);
+    });
+  }
   if (process.env.BRAVE_KEY) {
     const items = [
       "graduate town planner",
@@ -71,31 +107,47 @@ async function scan() {
       "development assessment planner",
     ];
     const slot = Math.floor(Date.now() / 3600000);
-    for (let i = 0; i < 4; i++)
-      await attempt(async () => {
-        if (!(await quota("search", 25))) return;
+    for (let i = 0; i < 4; i++) {
+      if (!(await quota("search", 25))) {
+        count("Search quota reached");
+        break;
+      }
+      await attempt("Brave queries", async () => {
         const term =
           i === 3 && start.watch.length
             ? start.watch[slot % start.watch.length].name + " town planning"
             : items[(slot + i) % items.length];
+        const query = i === 3 ? term : '"' + term + '"';
         for (const url of await search(
-          term + ' "visa sponsorship" Australia jobs',
-        ))
-          links.add(url);
+          query +
+            ' "visa sponsorship" Australia jobs NOT site:seek.com.au NOT site:indeed.com NOT site:linkedin.com',
+        )) {
+          count("Brave links");
+          try {
+            links.add(publicURL(url).href);
+          } catch {
+            count("Excluded links");
+          }
+        }
         await new Promise((r) => setTimeout(r, 1100));
       });
+    }
   }
   for (const url of [...links].slice(0, 48))
-    await attempt(async () => {
+    await attempt("Posting pages", async () => {
       const job = parseJob(await page(url), url);
       if (job.company) vacancies.push(job);
+      else count("No employer identified");
     });
   for (const v of vacancies) {
     try {
-      if (start.jobs.some((j) => same(v, j))) continue;
+      if (start.jobs.some((j) => same(v, j))) {
+        count("Duplicate");
+        continue;
+      }
       const j = draft(v, start.profile);
       if (start.profile.ai && process.env.CF_TOKEN)
-        await attempt(async () => {
+        await attempt("AI", async () => {
           await refine(j);
         });
       await db((s) => {
@@ -104,12 +156,29 @@ async function scan() {
           added++;
         }
       });
-    } catch {}
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "";
+      if (
+        [
+          "Outside town planning",
+          "Confirm the Australian location and state",
+          "Missing, conflicting or unclear sponsorship offer",
+          "Applications have closed",
+        ].includes(reason)
+      )
+        count(reason);
+      else {
+        failed++;
+        count("Draft failed");
+      }
+    }
   }
+  if (process.argv.includes("--once")) console.log(Object.fromEntries(stats));
   await db((s) => {
     for (const event of events)
       if (!s.events.some((e) => e.url === event.url)) s.events.push(event);
     s.lastScan = new Date().toISOString();
+    s.scanStats = Object.fromEntries(stats);
     s.runs = [
       s.lastScan +
         " • " +
@@ -119,6 +188,8 @@ async function scan() {
         " new matches • " +
         events.length +
         " events • " +
+        skipped +
+        " pages skipped • " +
         failed +
         " source or AI errors",
       ...s.runs,

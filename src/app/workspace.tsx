@@ -232,7 +232,16 @@ export default function App({ initial }: { initial: ClientState }) {
       }
       if (seq === current.current) set(data);
       if (op === "switch") go(0);
-      if (!["read", "switch", "star", "suggest"].includes(op))
+      if (op === "send") {
+        const result = data.jobs.find((j: Job) => j.id === id);
+        notice(
+          result?.stage === "Accepted"
+            ? "Email accepted. Check Sent Items for confirmation."
+            : "Delivery uncertain. Check Sent Items before taking any further action.",
+        );
+      } else if (op === "checkNylas")
+        notice("Nylas credentials, callback and Microsoft connector verified.");
+      else if (!["read", "switch", "star", "suggest"].includes(op))
         notice(
           op === "scan"
             ? "Scan queued"
@@ -250,6 +259,18 @@ export default function App({ initial }: { initial: ClientState }) {
       if (op !== "read") wait(false);
     }
   }
+  useEffect(() => {
+    const status = new URLSearchParams(location.search).get("mail");
+    if (status) {
+      go(9);
+      notice(
+        status === "connected" && initial.mail
+          ? "Outlook connected through Nylas."
+          : "Could not connect. Check the candidate’s account and permissions.",
+      );
+      history.replaceState(null, "", "/");
+    }
+  }, [initial]);
   useEffect(() => {
     const id = setInterval(
       () => {
@@ -1141,7 +1162,7 @@ function Detail({
               )}
               <h3>Submission summary</h3>
               <p>
-                {d.to ? "Outlook → " + d.to : "Employer portal"} ·{" "}
+                {d.to ? owner + " → " + d.to : "Employer portal"} ·{" "}
                 {attachments(d).join(", ")}
               </p>
               {j.stage === "Draft" && can && (
@@ -1171,7 +1192,7 @@ function Detail({
                       )
                     }
                   >
-                    Send via Outlook
+                    Send via {s.mailProvider ?? "Outlook"}
                   </button>
                 ) : (
                   <button

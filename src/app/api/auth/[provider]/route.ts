@@ -11,6 +11,7 @@ import {
   origin,
   identity,
   audit,
+  undoApprovals,
   requireMember,
 } from "../../../../lib/db";
 import {
@@ -39,7 +40,8 @@ export async function GET(req: Request, c: Context) {
         const u = await session();
         check(u);
         await db(
-          (s) => check(requireMember(s, u).email === owner),
+          (s) =>
+            check(requireMember(s, u).email === owner && !s.nylas && !s.token),
           false,
           true,
         );
@@ -126,6 +128,7 @@ export async function GET(req: Request, c: Context) {
     }
     check((email !== admin || p.google) && (email !== owner || !p.google));
     const subject = name + ":" + payload.sub;
+    const current = r.mail ? await session() : null;
     const u = await db((s) => {
       const m = s.members.find((m) => m.email === email);
       check(
@@ -135,8 +138,16 @@ export async function GET(req: Request, c: Context) {
       );
       m.subject = subject;
       if (r.mail) {
-        check(email === owner && t.refresh_token);
+        check(
+          current &&
+            requireMember(s, current) === m &&
+            email === owner &&
+            !s.nylas &&
+            !s.token &&
+            t.refresh_token,
+        );
         s.token = t.refresh_token;
+        undoApprovals(s);
       }
       audit(s, email, r.mail ? "Outlook connected" : "Signed in");
       return identity(m);
