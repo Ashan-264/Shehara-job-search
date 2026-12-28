@@ -14,17 +14,25 @@ export default function SignIn({
   microsoft: boolean;
 }) {
   const [error, set] = useState(false);
+  const [pending, setPending] = useState(false);
   async function enter(pass: string) {
-    const r = await fetch(local ? "/api/auth/local" : "/api/auth/key", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pass }),
-    });
-    if (r.ok) location.replace("/");
-    else set(true);
+    setPending(true);
+    set(false);
+    try {
+      const r = await fetch(local ? "/api/auth/local" : "/api/auth/key", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pass }),
+      });
+      if (r.ok) return location.replace("/");
+    } catch {
+      // Allow a retry after a network interruption.
+    }
+    setPending(false);
+    set(true);
   }
   useEffect(() => {
-    if (location.search) set(true);
+    if (new URLSearchParams(location.search).has("denied")) set(true);
     if ((local || hostedKey) && location.hash.startsWith("#key=")) {
       const pass = location.hash.slice(5);
       history.replaceState(null, "", "/");
@@ -65,8 +73,8 @@ export default function SignIn({
                 autoComplete="current-password"
               />
             </label>
-            <button className="primary">
-              Open workspace <ArrowRight />
+            <button className="primary" disabled={pending}>
+              {pending ? "Signing in…" : "Open workspace"} <ArrowRight />
             </button>
             <p>
               {local

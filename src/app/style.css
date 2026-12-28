@@ -909,7 +909,13 @@ code {
 .login article p {
   margin-bottom: 10px;
 }
+.compact-deadline {
+  display: none;
+}
 @media (max-width: 1150px) {
+  .jobInfo .compact-deadline {
+    display: inline;
+  }
   .side {
     width: 210px;
     padding-inline: 10px;

@@ -401,6 +401,12 @@ export default function App({
             {p === 1 && (
               <span>
                 {j.found === today() ? "Found today" : "Found " + fmt(j.found)}
+                {j.deadline && (
+                  <span className="compact-deadline">
+                    {" "}
+                    · Closes {fmt(j.deadline)}
+                  </span>
+                )}
               </span>
             )}
           </button>
@@ -503,7 +509,7 @@ export default function App({
                 ? picks.length +
                   " daily picks · " +
                   earlier +
-                  " from earlier searches. Check each listing before applying."
+                  " from earlier searches. Active also includes expressions of interest."
                 : "Search jobs, watched employers and networking events. No applications are sent."}
         </p>
       </div>

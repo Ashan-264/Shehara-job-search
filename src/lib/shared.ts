@@ -203,6 +203,7 @@ export function dailyPicks(jobs: Job[], day = today()) {
     (j) =>
       !j.sent &&
       j.stage !== "Dismissed" &&
+      !/\b(?:EOI|expressions? of interest)\b/i.test(j.title) &&
       (j.deadline
         ? j.deadline >= day
         : (j.posted || j.found) >= later(-30, day)),

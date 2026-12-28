@@ -54,7 +54,7 @@ export function tourTopics(s: TourState): Topic[] {
       title: "Check the sponsorship offer",
       destination: 1,
       steps: [
-        "Daily picks targets 20 roles. Earlier openings fill gaps when fewer are new. Choose Active to see all open matches.",
+        "Daily picks shows up to 20 vacancies. Earlier openings fill gaps when fewer are new. Choose Active to see all matches, including expressions of interest.",
         "Filter by location or sponsorship. Offers rank first under Best match. Check work rights, sponsorship and deadlines in Original listing.",
         edit
           ? "Bookmark promising roles to find them in Saved. You can restore a dismissed application from Dismissed."

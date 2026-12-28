@@ -623,6 +623,8 @@ test("daily picks prefer new vacancies, show earlier jobs separately and avoid p
       { ...jobs[3], stage: "Dismissed" },
       { ...jobs[4], deadline: "2026-12-30" },
       { ...jobs[5], posted: "2026-10-01", deadline: "" },
+      { ...jobs[6], title: "EOI - Town Planner" },
+      { ...jobs[7], title: "Expression of Interest - Graduate Planner" },
     ],
     day,
   );
