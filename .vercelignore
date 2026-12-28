@@ -1,0 +1,15 @@
+.env*
+.local
+.next
+.git
+.release-*
+.vercel
+node_modules
+src/lib/personal.ts
+*.pending
+*.tsbuildinfo
+*.pdf
+*.docx
+*.zip
+*.log
+next-env.d.ts

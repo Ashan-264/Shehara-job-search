@@ -15,12 +15,25 @@ import {
   type ClientState,
   later,
 } from "./model";
-const globals = globalThis as typeof globalThis & { careerPool?: pg.Pool };
-const pool = () =>
-  (globals.careerPool ??= new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 6,
+const globals = globalThis as typeof globalThis & {
+  careerPool?: pg.Pool;
+  sharedCareerPool?: pg.Pool;
+};
+export const sharedWorkspace = () => Boolean(process.env.WORKSPACE_KEY);
+function pool(shared: boolean) {
+  const name = shared ? "sharedCareerPool" : "careerPool";
+  const connectionString = shared
+    ? process.env.WORKSPACE_DATABASE_URL ||
+      (process.env.VERCEL === "1" ? process.env.DATABASE_URL : undefined)
+    : process.env.DATABASE_URL;
+  if (!connectionString) throw Error("Missing database configuration");
+  return (globals[name] ??= new pg.Pool({
+    connectionString,
+    max: shared ? 3 : 6,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 15000,
   }));
+}
 export const origin = () => process.env.APP_ORIGIN || "http://127.0.0.1:3415";
 export const preview = () =>
   process.env.LOCAL_PREVIEW === "1" &&
@@ -29,21 +42,23 @@ export function check(ok: unknown, message = "Access denied"): asserts ok {
   if (!ok) throw new Problem(message);
 }
 export class Problem extends Error {}
-function key() {
-  if (!/^[\da-f]{64}$/i.test(process.env.APP_KEY || ""))
-    throw Error("Set APP_KEY");
-  return Buffer.from(process.env.APP_KEY!, "hex");
+function key(context: string) {
+  const value =
+    context === "shared" ? process.env.WORKSPACE_KEY : process.env.APP_KEY;
+  if (!value || !/^[\da-f]{64}$/i.test(value))
+    throw Error("Missing encryption key");
+  return Buffer.from(value, "hex");
 }
 export function seal(value: unknown, context: string) {
   const iv = randomBytes(12),
-    c = createCipheriv("aes-256-gcm", key(), iv);
+    c = createCipheriv("aes-256-gcm", key(context), iv);
   c.setAAD(Buffer.from(context));
   const data = Buffer.concat([c.update(JSON.stringify(value)), c.final()]);
   return Buffer.concat([iv, c.getAuthTag(), data]).toString("base64url");
 }
 export function open<T>(s: string, context: string): T {
   const b = Buffer.from(s, "base64url"),
-    c = createDecipheriv("aes-256-gcm", key(), b.subarray(0, 12));
+    c = createDecipheriv("aes-256-gcm", key(context), b.subarray(0, 12));
   c.setAAD(Buffer.from(context));
   c.setAuthTag(b.subarray(12, 28));
   return JSON.parse(
@@ -108,24 +123,38 @@ export async function db<T>(
   practice = false,
   read = false,
 ): Promise<T> {
-  const id = (preview() ? "local" : "main") + (practice ? "-practice" : "");
-  const orm = drizzle(pool());
-  await (ready ??= orm
-    .execute(
-      sql.raw(
-        "CREATE TABLE IF NOT EXISTS careers (id text primary key, payload text not null)",
-      ),
-    )
-    .then((v) => v)
-    .catch((e) => {
-      ready = undefined;
-      throw e;
-    }));
+  const shared = !practice && sharedWorkspace();
+  const id = shared
+    ? "shared"
+    : (preview() ? "local" : "main") + (practice ? "-practice" : "");
+  const orm = drizzle(pool(shared));
+  if (shared && read) {
+    // Read the complete encrypted snapshot in one round trip.
+    const result = await orm.execute(
+      sql`select payload from careers where id=${id}`,
+    );
+    if (!result.rowCount) throw Error("Shared workspace has not been imported");
+    return fn(open<State>(result.rows[0].payload as string, id));
+  }
+  if (!shared)
+    await (ready ??= orm
+      .execute(
+        sql.raw(
+          "CREATE TABLE IF NOT EXISTS careers (id text primary key, payload text not null)",
+        ),
+      )
+      .then((v) => v)
+      .catch((e) => {
+        ready = undefined;
+        throw e;
+      }));
   return orm.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(841273)`);
     const res = await tx.execute(
       sql`select payload from careers where id=${id}`,
     );
+    if (shared && !res.rowCount)
+      throw Error("Shared workspace has not been imported");
     const s: State = res.rowCount
       ? open(res.rows[0].payload as string, id)
       : practice
@@ -202,8 +231,10 @@ export function snapshot(s: State, m: Member, practice = false): ClientState {
     nylasReady,
     microsoftReady,
     live: !practice && live(s),
-    brave: !!process.env.BRAVE_KEY,
-    serp: !!process.env.SERPAPI_KEY,
+    hosted: process.env.VERCEL === "1",
+    shared: sharedWorkspace() && !practice,
+    brave: s.searchProviders?.brave ?? !!process.env.BRAVE_KEY,
+    serp: s.searchProviders?.serp ?? !!process.env.SERPAPI_KEY,
     cloud: !!(process.env.CF_TOKEN && process.env.CF_ACCOUNT),
     practice,
   };
@@ -267,4 +298,5 @@ export function delegate(s: State, m: Member, email: string, enable: boolean) {
 }
 export async function close() {
   await globals.careerPool?.end();
+  await globals.sharedCareerPool?.end();
 }

@@ -13,7 +13,14 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { db, check, preview, audit, origin } from "../src/lib/db";
+import {
+  db,
+  check,
+  preview,
+  audit,
+  origin,
+  sharedWorkspace,
+} from "../src/lib/db";
 import { deployer } from "../src/lib/actions";
 import { propose, preference, diff, generate } from "../src/lib/upgrades";
 import type { State, Suggestion } from "../src/lib/model";
@@ -51,7 +58,10 @@ async function ping(p: number) {
 }
 await ping(port);
 if (web.exitCode !== null) throw Error("Port in use");
+let lastActivity = 0;
 const server = createServer((req, res) => {
+  if (req.url === "/api/actions" && req.method === "POST")
+    lastActivity = Date.now();
   const upstream = request(
     {
       host,
@@ -218,7 +228,7 @@ await db((s) => {
 });
 while (true) {
   try {
-    await tick();
+    if (!sharedWorkspace() || Date.now() - lastActivity < 60000) await tick();
   } catch (e) {
     console.error((e as Error).message);
   }

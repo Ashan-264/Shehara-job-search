@@ -4,6 +4,7 @@ import "./style.css";
 export const metadata = {
   title: "Fieldwork • Careers",
   description: "Your personal planning career workspace",
+  robots: { index: false, follow: false },
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (

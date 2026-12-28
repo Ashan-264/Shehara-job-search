@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -eu
+export NODE_OPTIONS="${NODE_OPTIONS:-} --network-family-autoselection-attempt-timeout=3000"
 bash scripts/db.sh
 npm run extension
 npm run build

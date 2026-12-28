@@ -16,6 +16,7 @@ import {
 } from "../../../../lib/db";
 import {
   provider,
+  validAdminKey,
   tokenRequest,
   cookieOptions,
   login,
@@ -166,22 +167,30 @@ export async function POST(req: Request, c: Context) {
       (await cookies()).delete("fieldwork");
       return Response.json({ ok: true });
     }
-    check(
-      name === "local" &&
-        preview() &&
-        new URL(origin()).host === req.headers.get("host"),
-    );
-    const key = process.env.PREVIEW_KEY,
-      { pass } = await req.json();
-    check(
-      key &&
-        key.length >= 24 &&
-        typeof pass === "string" &&
-        pass.length === key.length &&
-        timingSafeEqual(Buffer.from(key), Buffer.from(pass)),
-    );
+    check(new URL(origin()).host === req.headers.get("host"));
+    const { pass } = await req.json();
+    if (name === "admin") {
+      check(validAdminKey(pass));
+    } else {
+      const key = process.env.PREVIEW_KEY;
+      check(
+        name === "local" &&
+          preview() &&
+          key &&
+          key.length >= 24 &&
+          typeof pass === "string" &&
+          Buffer.byteLength(pass) === Buffer.byteLength(key) &&
+          timingSafeEqual(Buffer.from(key), Buffer.from(pass)),
+      );
+    }
     await login(
-      await db((s) => identity(s.members.find((m) => m.email === admin)!)),
+      await db((s) => {
+        const member = s.members.find((m) => m.email === admin);
+        check(member?.active);
+        if (name === "admin")
+          audit(s, admin, "Signed in using administrator key");
+        return identity(member);
+      }),
     );
     return Response.json({ ok: true });
   } catch {

@@ -22,6 +22,11 @@ export async function POST(req: Request) {
     const raw = await req.text();
     check(raw.length <= 150000);
     const c = command.parse(JSON.parse(raw));
+    check(
+      process.env.VERCEL !== "1" ||
+        !["implement", "deploy", "cancel", "rollback"].includes(c.op),
+      "Vercel releases are managed through GitHub.",
+    );
     check(!c.practice || preview());
     const read = () =>
       db((s) => snapshot(s, requireMember(s, u), c.practice), c.practice, true);

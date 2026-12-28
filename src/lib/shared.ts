@@ -168,6 +168,7 @@ export type State = {
   rev: number;
   usage: { date: string; search: number; ai: number };
   heartbeat?: number;
+  searchProviders?: { serp: boolean; brave: boolean };
 };
 export const canEdit = (m: Member) => m.active && m.role !== "Viewer";
 export type Bio = {
@@ -188,6 +189,8 @@ export type ClientState = Omit<State, "token" | "nylas" | "jobSearches"> & {
   nylasReady: boolean;
   microsoftReady: boolean;
   live: boolean;
+  hosted: boolean;
+  shared: boolean;
   brave: boolean;
   serp: boolean;
   cloud: boolean;

@@ -491,3 +491,49 @@ test("Nylas checks the owner and grant, sends only the approved payload and hand
   process.env.NYLAS_REGION = "untrusted";
   assert.throws(() => authorizationUrl("state"));
 });
+
+import { createHash, randomBytes } from "node:crypto";
+import { validAdminKey } from "../src/lib/auth";
+import { open, seal } from "../src/lib/db";
+import { candidateProfile } from "../src/lib/hosted-profile";
+test("hosted administrator access requires a separate strong key and HTTPS", (t) => {
+  const env = process.env;
+  const key = randomBytes(32).toString("base64url");
+  process.env = {
+    ...env,
+    APP_ORIGIN: "https://example.org",
+    LOCAL_PREVIEW: "0",
+    HOSTED_ADMIN_HASH: createHash("sha256").update(key).digest("hex"),
+  };
+  t.after(() => {
+    process.env = env;
+  });
+  assert.ok(validAdminKey(key));
+  assert.ok(!validAdminKey(randomBytes(32).toString("base64url")));
+  assert.ok(!validAdminKey(""));
+  assert.ok(!validAdminKey({}));
+  process.env.APP_ORIGIN = "http://127.0.0.1:3415";
+  assert.ok(!validAdminKey(key));
+});
+
+test("shared workspace and session encryption keys are independent", (t) => {
+  const env = process.env;
+  process.env = {
+    ...env,
+    APP_KEY: randomBytes(32).toString("hex"),
+    WORKSPACE_KEY: randomBytes(32).toString("hex"),
+    VERCEL_ENV: "production",
+  };
+  t.after(() => {
+    process.env = env;
+  });
+  const payload = seal({ ok: true }, "shared");
+  const session = seal({ ok: true }, "session");
+  process.env.APP_KEY = randomBytes(32).toString("hex");
+  assert.throws(() => open(session, "session"));
+  assert.deepEqual(open(payload, "shared"), { ok: true });
+  process.env.WORKSPACE_KEY = randomBytes(32).toString("hex");
+  assert.throws(() => open(payload, "shared"));
+  delete process.env.FIELDWORK_PROFILE;
+  assert.throws(() => candidateProfile(), /profile is missing/);
+});

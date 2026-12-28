@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { PgBoss } from "pg-boss";
-import { db } from "./lib/db";
+import { db, sharedWorkspace } from "./lib/db";
 import { today, same, draft, type Vacancy, type EventItem } from "./lib/model";
 import {
   planningBoard,
@@ -230,6 +230,7 @@ async function scan(morning = false) {
     for (const event of events)
       if (!s.events.some((e) => e.url === event.url)) s.events.push(event);
     if (claim !== undefined && s.discovery) finishMorning(s.discovery, claim);
+    s.heartbeat = Date.now();
     s.lastScan = new Date().toISOString();
     s.scanStats = Object.fromEntries(stats);
     s.runs = [
@@ -273,23 +274,38 @@ await boss.work<{ morning?: boolean }>(
     else if (await db((s) => s.scanRequested, false, true)) await scan();
   },
 );
+// Keep pg-boss and its high frequency polling local. Allow hosted Postgres to
+// sleep between scans. Cron still fires at 06:00 and a wake-up checks for a missed run.
+let nextCheck = 0;
+let cachedPlan = plan;
 async function tick() {
+  const now = Date.now();
+  if (sharedWorkspace() && now < nextCheck && !morningDue(cachedPlan)) return;
   const status = await db((s) => {
     s.heartbeat = Date.now();
+    s.searchProviders = {
+      serp: !!process.env.SERPAPI_KEY,
+      brave: !!process.env.BRAVE_KEY,
+    };
     const current = s.discovery!;
     return {
+      current,
       manual: s.scanRequested,
       due: morningDue(current),
       ended: hasEnded(current),
     };
   });
+  cachedPlan = status.current;
+  nextCheck = now + 30 * 60_000;
   if (scheduled && status.ended) {
     await boss.unschedule(queue);
     scheduled = false;
   }
   // Also catch up if the computer wakes after 06:00 on the same day.
-  if (status.due) await boss.send(queue, { morning: true });
-  else if (status.manual) await boss.send(queue, {});
+  if (status.due) {
+    await boss.send(queue, { morning: true });
+    nextCheck = 0;
+  } else if (status.manual) await boss.send(queue, {});
 }
 await tick();
 setInterval(

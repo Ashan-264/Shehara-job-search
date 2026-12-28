@@ -1,13 +1,6 @@
-import {
-  owner,
-  candidate,
-  projects,
-  resume,
-  degree,
-  home,
-  admin,
-  reviewer,
-} from "./personal";
+import { candidateProfile } from "./hosted-profile";
+const { owner, candidate, projects, resume, degree, home, admin, reviewer } =
+  candidateProfile();
 export { owner, candidate, projects, resume, degree, home, admin, reviewer };
 export * from "./shared";
 import {

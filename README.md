@@ -70,6 +70,16 @@ Any member can post in Suggestions. Authorised release managers can choose Imple
 
 The runner validates a fixed schema, generates dashboard code, runs tests, builds a separate Next.js instance and checks its health before moving traffic. It rechecks permissions before activation. Reload to see the update. Rollback rebuilds the previous dashboard. The runner updates the working tree locally. It never pushes to GitHub or runs commands supplied by chat. Review local changes before committing. The Docker web container keeps releases in its writable layer until recreation. Preserve these files outside the container before replacing it.
 
+## Vercel with a local search worker
+
+Deploy the GitHub project as Next.js on Node 22. The production web app and the local worker can share one encrypted PostgreSQL record. The local PostgreSQL instance continues to hold pg-boss scheduling, practice data and the original workspace snapshot. No public database port or reverse tunnel is needed.
+
+- Connect a hosted PostgreSQL database to Production only. Set DATABASE_URL in Vercel and WORKSPACE_DATABASE_URL locally to the hosted connection with TLS verification. Keep the local DATABASE_URL pointing at loopback. Use the same random 32-byte hexadecimal WORKSPACE_KEY on both sides and independent APP_KEY values for sessions. Back up these keys securely. Set the exact HTTPS APP_ORIGIN for production. Never transfer PREVIEW_KEY to a hosted environment.
+- To import an existing local preview, use `node --env-file=.env --import tsx scripts/share-workspace.ts` before restarting the worker. The import requires a separate empty destination, refuses to transfer mailbox credentials and verifies that the encrypted record round-trips. Set WORKSPACE_KEY only when using the shared database.
+- Private builds use FIELDWORK_PROFILE, a server-only base64 gzip JSON profile containing the candidate fields from the private module plus résumé templates for each track. The eight versions use a bitmask for phone, LinkedIn and notes, with placeholders `{{phone}}`, `{{linkedin}}` and `{{notes}}`. Keep this value in production secrets only. Production with a shared key fails closed without the profile.
+- Optional HTTPS administrator sign-in accepts a separate randomly generated 32-byte base64url access key. Store its SHA-256 hex digest as HOSTED_ADMIN_HASH. Protect the original like a password. This account has no mailbox grant. Keep ENABLE_SEND off until the candidate completes the live setup.
+- Scheduled searches continue locally at 6 am Melbourne time. In shared mode the worker checks for manual requests every 30 minutes to allow the hosted database to sleep. The local service needs to be online to search. Release suggestions remain available on Vercel. Production releases come from GitHub. The in-app test runner updates the local app only.
+
 ## Deployment and testing
 
 For Docker Compose, copy .env.example to a new .env, set APP_KEY to the output of `openssl rand -hex 32`, PREVIEW_KEY to a different random value, and POSTGRES_PASSWORD to a separate alphanumeric secret. Prepare src/lib/personal.ts before startup. Run `docker compose up -d --build`. Set the correct origin and put a TLS reverse proxy in front of the loopback binding for live use. PostgreSQL has no published port. Avoid running the native and Compose versions on the same port.

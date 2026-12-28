@@ -334,12 +334,18 @@ export function Ideas({
     <>
       <p>
         Share an improvement with the team.{" "}
-        {ship
-          ? "You can review and deploy changes."
-          : "Release access is managed by the administrator."}
+        {s.hosted
+          ? "Production releases are managed through GitHub."
+          : ship
+            ? "You can review and deploy changes."
+            : "Release access is managed by the administrator."}
       </p>
       <span className="pill">
-        {online ? "Release runner online" : "Release runner offline"}
+        {s.hosted
+          ? "Vercel · GitHub releases"
+          : online
+            ? "Release runner online"
+            : "Release runner offline"}
       </span>
       <div className="thread">
         {!chat.length && (
@@ -379,7 +385,7 @@ export function Ideas({
                 <code>{i.patch}</code>
               </details>
             )}
-            {ship && !s.practice && (
+            {ship && !s.practice && !s.hosted && (
               <div className="toolbar">
                 {["Suggested", "Failed", "Cancelled", "Rolled back"].includes(
                   i.status,
@@ -587,10 +593,18 @@ export function Setup({ ctx: { s, run } }: { ctx: Context }) {
         )}
         <p>Australia-wide town planning with explicit sponsorship.</p>
         <b>
-          {Date.now() - (s.heartbeat || 0) < 60000
-            ? "Worker online"
+          {Date.now() - (s.heartbeat || 0) < (s.shared ? 35 * 60000 : 60000)
+            ? s.shared
+              ? "Local worker checked in"
+              : "Worker online"
             : "Waiting for worker"}
         </b>
+        {s.shared && (
+          <p>
+            Scheduled scans run on the local computer. Allow up to 30 minutes
+            for a manual scan to start.
+          </p>
+        )}
         <p>
           Google Search via SerpApi · {s.serp ? "Configured" : "Key missing"}
           {s.serp && plan && (

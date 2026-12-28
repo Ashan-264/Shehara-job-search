@@ -1,5 +1,24 @@
 import { cookies } from "next/headers";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { open, origin, check, preview, seal, type Identity } from "./db";
+export function adminKeyEnabled() {
+  return (
+    !preview() &&
+    origin().startsWith("https://") &&
+    /^[0-9a-f]{64}$/.test(process.env.HOSTED_ADMIN_HASH || "")
+  );
+}
+export function validAdminKey(pass: unknown) {
+  return (
+    adminKeyEnabled() &&
+    typeof pass === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(pass) &&
+    timingSafeEqual(
+      createHash("sha256").update(pass).digest(),
+      Buffer.from(process.env.HOSTED_ADMIN_HASH!, "hex"),
+    )
+  );
+}
 export const cookieOptions = () => ({
   secure: origin().startsWith("https://"),
   path: "/",

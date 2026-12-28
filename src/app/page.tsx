@@ -1,4 +1,4 @@
-import { session } from "../lib/auth";
+import { session, adminKeyEnabled } from "../lib/auth";
 import { db, requireMember, snapshot, preview } from "../lib/db";
 import App from "./workspace";
 import SignIn from "./signin";
@@ -19,5 +19,12 @@ export default async function Home() {
     );
     if (data) return <App initial={data} />;
   }
-  return <SignIn local={preview()} />;
+  return (
+    <SignIn
+      local={preview()}
+      adminKey={adminKeyEnabled()}
+      google={!!(process.env.GOOGLE_ID && process.env.GOOGLE_SECRET)}
+      microsoft={!!(process.env.MS_ID && process.env.MS_SECRET)}
+    />
+  );
 }
