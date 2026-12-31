@@ -504,18 +504,22 @@ test("Nylas checks the owner and grant, sends only the approved payload and hand
 });
 
 import { createHash, randomBytes } from "node:crypto";
-import { hostedKeyRole } from "../src/lib/auth";
+import { hostedKeyEnabled, hostedKeyRole } from "../src/lib/auth";
 import { open, seal } from "../src/lib/db";
 import { candidateProfile } from "../src/lib/hosted-profile";
 test("hosted keys are scoped to unique accounts and require HTTPS", (t) => {
   const env = process.env;
   const key = randomBytes(32).toString("base64url");
   const candidateKey = randomBytes(32).toString("base64url");
+  const developerKey = randomBytes(32).toString("base64url");
   process.env = {
     ...env,
     APP_ORIGIN: "https://example.org",
     LOCAL_PREVIEW: "0",
     HOSTED_ADMIN_HASH: createHash("sha256").update(key).digest("hex"),
+    HOSTED_DEVELOPER_HASH: createHash("sha256")
+      .update(developerKey)
+      .digest("hex"),
     HOSTED_CANDIDATE_HASH: createHash("sha256")
       .update(candidateKey)
       .digest("hex"),
@@ -525,6 +529,12 @@ test("hosted keys are scoped to unique accounts and require HTTPS", (t) => {
   });
   assert.equal(hostedKeyRole(key), "admin");
   assert.equal(hostedKeyRole(candidateKey), "candidate");
+  assert.equal(hostedKeyRole(developerKey), "developer");
+  const originalDeveloper = process.env.HOSTED_DEVELOPER_HASH;
+  process.env.HOSTED_DEVELOPER_HASH = process.env.HOSTED_ADMIN_HASH;
+  assert.equal(hostedKeyRole(key), null);
+  assert.equal(hostedKeyRole(developerKey), null);
+  process.env.HOSTED_DEVELOPER_HASH = originalDeveloper;
   process.env.HOSTED_CANDIDATE_HASH = process.env.HOSTED_ADMIN_HASH;
   assert.equal(hostedKeyRole(key), null);
   process.env.HOSTED_CANDIDATE_HASH = createHash("sha256")
@@ -534,8 +544,15 @@ test("hosted keys are scoped to unique accounts and require HTTPS", (t) => {
   assert.ok(!hostedKeyRole(""));
   assert.ok(!hostedKeyRole({}));
   process.env.APP_ORIGIN = "http://127.0.0.1:3415";
+  assert.ok(!hostedKeyRole(developerKey));
+  assert.ok(!hostedKeyEnabled());
   assert.ok(!hostedKeyRole(key));
   assert.ok(!hostedKeyRole(candidateKey));
+  process.env.APP_ORIGIN = "https://example.org";
+  delete process.env.HOSTED_ADMIN_HASH;
+  delete process.env.HOSTED_CANDIDATE_HASH;
+  assert.ok(hostedKeyEnabled());
+  assert.equal(hostedKeyRole(developerKey), "developer");
 });
 
 test("shared workspace and session encryption keys are independent", (t) => {

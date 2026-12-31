@@ -8,11 +8,15 @@ function configured(hash?: string) {
     /^[0-9a-f]{64}$/.test(hash || "")
   );
 }
+function hostedKeys() {
+  return [
+    ["admin", process.env.HOSTED_ADMIN_HASH],
+    ["candidate", process.env.HOSTED_CANDIDATE_HASH],
+    ["developer", process.env.HOSTED_DEVELOPER_HASH],
+  ] as const;
+}
 export function hostedKeyEnabled() {
-  return (
-    configured(process.env.HOSTED_ADMIN_HASH) ||
-    configured(process.env.HOSTED_CANDIDATE_HASH)
-  );
+  return hostedKeys().some(([, hash]) => configured(hash));
 }
 // The server alone maps a key to an account. Reject ambiguous configuration.
 export function hostedKeyRole(pass: unknown) {
@@ -21,10 +25,8 @@ export function hostedKeyRole(pass: unknown) {
   const digest = createHash("sha256").update(pass).digest();
   const matches = (hash?: string) =>
     configured(hash) && timingSafeEqual(digest, Buffer.from(hash!, "hex"));
-  const admin = matches(process.env.HOSTED_ADMIN_HASH);
-  const candidate = matches(process.env.HOSTED_CANDIDATE_HASH);
-  if (admin === candidate) return null;
-  return admin ? "admin" : "candidate";
+  const roles = hostedKeys().filter(([, hash]) => matches(hash));
+  return roles.length === 1 ? roles[0][0] : null;
 }
 export const cookieOptions = () => ({
   secure: origin().startsWith("https://"),

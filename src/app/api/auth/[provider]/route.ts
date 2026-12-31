@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { admin, owner } from "../../../../lib/model";
+import { admin, owner, reviewer } from "../../../../lib/model";
 import {
   check,
   db,
@@ -170,10 +170,16 @@ export async function POST(req: Request, c: Context) {
     check(new URL(origin()).host === req.headers.get("host"));
     const { pass } = await req.json();
     let account = admin;
+    let keyRole = "local";
     if (name === "key" || name === "admin") {
       const role = hostedKeyRole(pass);
       check(role && (name !== "admin" || role === "admin"));
+      keyRole = role;
       if (role === "candidate") account = owner;
+      if (role === "developer") {
+        check(reviewer !== admin && reviewer !== owner);
+        account = reviewer;
+      }
     } else {
       const key = process.env.PREVIEW_KEY;
       check(
@@ -190,14 +196,11 @@ export async function POST(req: Request, c: Context) {
       await db((s) => {
         const member = s.members.find((m) => m.email === account);
         check(member?.active);
-        if (name !== "local")
-          audit(
-            s,
-            member.email,
-            account === owner
-              ? "Signed in using candidate key"
-              : "Signed in using administrator key",
-          );
+        if (keyRole === "developer") check(member.ship);
+        if (keyRole !== "local") {
+          const label = keyRole === "admin" ? "administrator" : keyRole;
+          audit(s, member.email, "Signed in using " + label + " key");
+        }
         return identity(member);
       }),
     );

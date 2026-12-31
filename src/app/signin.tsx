@@ -79,7 +79,7 @@ export default function SignIn({
             <p>
               {local
                 ? "Use the key from your local launcher. Email sending is off in preview."
-                : "Use your own candidate or administrator key."}
+                : "Use your personal workspace access key."}
             </p>
           </form>
         )}
