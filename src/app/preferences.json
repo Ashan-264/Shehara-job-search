@@ -6,5 +6,8 @@
   "showChecklist": true,
   "sort": "Best match",
   "deadlineDays": 7,
+  "excludeTitleWords": [
+    "senior"
+  ],
   "panels": []
 }
