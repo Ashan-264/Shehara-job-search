@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PgBoss } from "pg-boss";
 import { db, sharedWorkspace } from "./lib/db";
+import { watchReleases } from "./lib/release-watcher";
 import {
   today,
   later,
@@ -377,6 +378,8 @@ if (dryRun || process.argv.includes("--once")) {
   process.exit(process.exitCode ?? 0);
 }
 await boss.start();
+if (sharedWorkspace() && process.env.RELEASE_DISPATCH === "1")
+  void watchReleases();
 await boss.createQueue(queue, {
   policy: "singleton",
   expireInSeconds: 1600,

@@ -1,9 +1,36 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { timingSafeEqual } from "node:crypto";
+import { revalidateTag, unstable_cache } from "next/cache";
+import { releaseSignalToken, releaseTag } from "../../../lib/release-signal";
 import { db, check } from "../../../lib/db";
 import { workerMessage, advance } from "../../../lib/releases";
 
 const issuer = "https://token.actions.githubusercontent.com";
 const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks"));
+
+// Cache the idle queue so the local worker's checks let shared Postgres sleep.
+const queuedId = unstable_cache(
+  () =>
+    db(
+      (s) => s.releases?.find((r) => r.status === "Queued")?.id ?? null,
+      false,
+      true,
+    ),
+  [releaseTag],
+  { tags: [releaseTag], revalidate: 1800 },
+);
+
+export async function GET(req: Request) {
+  if (process.env.VERCEL_ENV !== "production" || !process.env.WORKSPACE_KEY)
+    return new Response(null, { status: 404 });
+  const token = Buffer.from(req.headers.get("authorization") ?? "");
+  const expected = Buffer.from("Bearer " + releaseSignalToken());
+  if (token.length !== expected.length || !timingSafeEqual(token, expected))
+    return new Response(null, { status: 403 });
+  return Response.json(await queuedId(), {
+    headers: { "Cache-Control": "no-store" },
+  });
+}
 
 export async function POST(req: Request) {
   try {
@@ -50,6 +77,7 @@ export async function POST(req: Request) {
     const result = await db((s) =>
       advance(s, String(payload.run_id), String(payload.sha), msg),
     );
+    if (msg.op === "claim") revalidateTag(releaseTag, { expire: 0 });
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "Release refused" }, { status: 403 });

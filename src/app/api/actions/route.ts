@@ -1,5 +1,6 @@
 import { productionOps, hostedRelease } from "../../../lib/releases";
-import { sharedWorkspace } from "../../../lib/db";
+import { revalidateTag } from "next/cache";
+import { releaseTag } from "../../../lib/release-signal";
 import { ZodError } from "zod";
 import {
   db,
@@ -8,6 +9,7 @@ import {
   snapshot,
   preview,
   requireMember,
+  sharedWorkspace,
 } from "../../../lib/db";
 import { session, checkPost } from "../../../lib/auth";
 import { command, change, save } from "../../../lib/actions";
@@ -32,8 +34,11 @@ export async function POST(req: Request) {
     check(!c.practice || preview());
     const read = () =>
       db((s) => snapshot(s, requireMember(s, u), c.practice), c.practice, true);
-    if (productionOps.includes(c.op)) await hostedRelease(u, c);
-    else if (c.op === "send") await send(c, u);
+    if (productionOps.includes(c.op)) {
+      await hostedRelease(u, c);
+      if (c.op === "publishFeature" || c.op === "restoreFeature")
+        revalidateTag(releaseTag, { expire: 0 });
+    } else if (c.op === "send") await send(c, u);
     else if (c.op === "disconnect") await disconnect(c, u);
     else if (c.op === "checkNylas") {
       const s = await read();
