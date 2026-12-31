@@ -189,9 +189,10 @@ test("structured sources and event date handling", () => {
 });
 test("controlled deployment and practice read schema", () => {
   assert.equal(command.parse({ op: "read", practice: true }).practice, true);
-  const base = preference.parse(
+  const deployed = preference.parse(
     JSON.parse(readFileSync("src/app/preferences.json", "utf8")),
   );
+  const base = { ...deployed, panels: [] };
   assert.equal(compile(base, "Show jobs closing in 3 days").deadlineDays, 3);
   assert.equal(compile(base, "Use a blue accent").accent, "Blue");
   assert.deepEqual(compile(base, "Run a script"), base);

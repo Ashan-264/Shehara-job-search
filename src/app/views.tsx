@@ -319,6 +319,22 @@ export function Accounts({ ctx: { s, run } }: { ctx: Context }) {
     </div>
   );
 }
+function DashboardDiff({ base, patch }: { base: string; patch: string }) {
+  const previous = JSON.parse(base);
+  return Object.entries(JSON.parse(patch))
+    .filter(([key, v]) => JSON.stringify(v) !== JSON.stringify(previous[key]))
+    .map(([key, v]) => (
+      <div key={key}>
+        <strong>{key.replace(/[A-Z]/g, (c) => " " + c.toLowerCase())}</strong>
+        <pre>{JSON.stringify(v, null, 2)}</pre>
+        <details>
+          <summary>Current value</summary>
+          <pre>{JSON.stringify(previous[key], null, 2)}</pre>
+        </details>
+      </div>
+    ));
+}
+const repo = "https://github.com/Ashan-264/Shehara-job-search";
 export function Ideas({
   ctx: { s, run },
   ship,
@@ -328,28 +344,103 @@ export function Ideas({
 }) {
   const [msg, M] = useState(""),
     bottom = useRef<HTMLDivElement>(null);
+  const releases = s.releases || [],
+    active = releases.find((r) =>
+      ["Queued", "Testing", "Deploying"].includes(r.status),
+    ),
+    manage = ship && s.productionReleases && !s.practice;
   const chat = s.chat || [],
     online = Date.now() - (s.runner || 0) < 45000;
   useEffect(() => {
-    bottom.current?.scrollIntoView();
+    if (chat.length) bottom.current?.scrollIntoView();
   }, [chat.length]);
   return (
     <>
       <p>
         Share an improvement with the team.{" "}
-        {s.hosted
-          ? "Production releases are managed through GitHub."
+        {s.hosted || s.shared
+          ? manage
+            ? "Build a dashboard feature from an idea. Workers AI receives the selected suggestion and current dashboard settings."
+            : "Release managers can turn ideas into dashboard features."
           : ship
             ? "You can review and deploy changes."
             : "Release access is managed by the administrator."}
       </p>
       <span className="pill">
-        {s.hosted
+        {s.hosted || s.shared
           ? "Vercel · GitHub releases"
           : online
             ? "Release runner online"
             : "Release runner offline"}
       </span>
+      {manage && !!releases.length && (
+        <details className="versions">
+          <summary>Version history · {releases.length}</summary>
+          {releases.map((r, index) => (
+            <div key={r.id}>
+              <b>
+                v{releases.length - index} · {r.status}
+              </b>{" "}
+              · {new Date(r.at).toLocaleString()}
+              <p>
+                {r.restoredFrom
+                  ? "Restored v" +
+                    (releases.length -
+                      releases.findIndex((x) => x.id === r.restoredFrom))
+                  : index === releases.length - 1
+                    ? "Original dashboard"
+                    : chat.find((i) => i.id === r.idea)?.text}
+              </p>
+              <div className="toolbar">
+                {r.commit && r.status !== "Failed" && (
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href={repo + "/commit/" + r.commit}
+                  >
+                    {r.commit.slice(0, 7)} ↗
+                  </a>
+                )}
+                {r.run && (
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href={repo + "/actions/runs/" + r.run}
+                  >
+                    Build log ↗
+                  </a>
+                )}
+                {r.status === "Previous" && (
+                  <button
+                    disabled={!!active}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "Restore dashboard v" +
+                            (releases.length - index) +
+                            " in a new GitHub commit? This replaces the current dashboard settings.",
+                        )
+                      )
+                        run("restoreFeature", r.id, r.idea);
+                    }}
+                  >
+                    Restore v{releases.length - index}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
+      {manage && active && (
+        <p role="status">
+          {active.status === "Queued"
+            ? "Waiting for GitHub Actions. The queue is checked every five minutes and can take longer."
+            : active.status === "Testing"
+              ? "GitHub is testing the dashboard and building the app."
+              : "Waiting for Vercel to serve the new version."}
+        </p>
+      )}
       <div className="thread">
         {!chat.length && (
           <>
@@ -357,7 +448,7 @@ export function Ideas({
             <p>Try one of these requests or write your own.</p>
             {[
               "Show jobs closing in 3 days",
-              "Add a follow-up panel",
+              "Count my saved roles that offer sponsorship",
               "Show Melbourne jobs with at least 80% fit",
               "Use a blue accent",
               "Make the layout compact",
@@ -382,13 +473,57 @@ export function Ideas({
               </button>
             )}
             {i.error && <p className="warn">{i.error}</p>}
-            {ship && i.patch && (
+            {manage && (
+              <>
+                {["Suggested", "Failed", "Cancelled", "Rolled back"].includes(
+                  i.status,
+                ) && (
+                  <button
+                    className="primary"
+                    disabled={!!active}
+                    onClick={() => run("buildFeature", null, i.id)}
+                  >
+                    Build with AI
+                  </button>
+                )}
+                {i.status === "Review" && i.patch && i.patch.startsWith("{") && i.base && (
+                  <>
+                    <h4>Proposed dashboard changes</h4>
+                    <DashboardDiff base={i.base} patch={i.patch} />
+                    <p>
+                      These settings and labels will be public on GitHub. Remove
+                      personal details before publishing.
+                    </p>
+                    <div className="toolbar">
+                      <button
+                        className="primary"
+                        disabled={!!active}
+                        onClick={() => {
+                          if (
+                            confirm(
+                              "Publish these settings to GitHub and deploy automatically after tests pass?",
+                            )
+                          )
+                            run("publishFeature", i.patch, i.id);
+                        }}
+                      >
+                        Test & auto-deploy
+                      </button>
+                      <button onClick={() => run("discardFeature", null, i.id)}>
+                        Discard
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+            {ship && !s.hosted && !s.shared && i.patch && (
               <details open={i.status === "Review"}>
                 <summary>Source changes</summary>
                 <code>{i.patch}</code>
               </details>
             )}
-            {ship && !s.practice && !s.hosted && (
+            {ship && !s.practice && !s.hosted && !s.shared && (
               <div className="toolbar">
                 {["Suggested", "Failed", "Cancelled", "Rolled back"].includes(
                   i.status,
@@ -1046,19 +1181,41 @@ export function Panels({
   ctx: Context;
   open: (id: string) => void;
 }) {
-  return (prefs.panels as { title: string; filter: string }[]).map(
-    (panel, index) => (
-      <section className="card" key={panel.title}>
-        <h3>{panel.title}</h3>
-        {s.jobs
-          .filter((j) => inPanel(j, index))
-          .map((j) => (
-            <button key={j.id} className="line" onClick={() => open(j.id)}>
-              {j.title} · {j.company}
-            </button>
-          ))}
-        <p>Matching applications appear here.</p>
-      </section>
-    ),
+  return (prefs.panels as { title: string; view?: string }[]).map(
+    (panel, index) => {
+      const jobs = s.jobs.filter((j) => inPanel(j, index));
+      const companies = new Map<string, number>();
+      if (panel.view === "companies")
+        for (const j of jobs)
+          companies.set(j.company, (companies.get(j.company) || 0) + 1);
+      return (
+        <section className="card" key={index}>
+          <h3>{panel.title}</h3>
+          {panel.view === "count" ? (
+            <div className="metric">
+              <strong>{jobs.length}</strong>
+              {jobs.length === 1 ? "role" : "roles"}
+            </div>
+          ) : !jobs.length ? (
+            <p>No matching roles yet.</p>
+          ) : panel.view === "companies" ? (
+            [...companies]
+              .sort((a, b) => b[1] - a[1])
+              .map(([name, count]) => (
+                <div key={name} className="split">
+                  <span>{name}</span>
+                  <b>{count}</b>
+                </div>
+              ))
+          ) : (
+            jobs.map((j) => (
+              <button key={j.id} className="line" onClick={() => open(j.id)}>
+                {j.title} · {j.company}
+              </button>
+            ))
+          )}
+        </section>
+      );
+    },
   );
 }

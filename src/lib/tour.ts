@@ -206,7 +206,7 @@ export function tourTopics(s: TourState): Topic[] {
         "Open Suggestions in the sidebar or tap the message icon on mobile. Describe the change and why it would help.",
         "Choose Post suggestion to share it with the team. Keep passwords, API keys and personal details out of the chat.",
         s.hosted
-          ? "This site releases updates through GitHub and Vercel. Posting an idea does not change the live site."
+          ? "Release managers can select Build with AI, review the public settings, then choose Test & auto-deploy. Version history restores an earlier dashboard through GitHub."
           : s.practice
             ? "Practice mode cannot deploy changes. Return to the real workspace for release tools."
             : admin || s.me.ship

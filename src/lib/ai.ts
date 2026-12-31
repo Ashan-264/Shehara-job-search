@@ -14,10 +14,23 @@ export async function completion(
   input: unknown,
   small = false,
 ) {
-  check(
-    process.env.CF_TOKEN && process.env.CF_ACCOUNT,
-    "Configure Workers AI first",
+  return requestModel(
+    system,
+    input,
+    small,
+    process.env.CF_ACCOUNT,
+    process.env.CF_TOKEN,
   );
+}
+
+export async function requestModel(
+  system: string,
+  input: unknown,
+  small: boolean,
+  account?: string,
+  token?: string,
+) {
+  check(token && account, "Configure Workers AI first");
   check(
     await quota("ai", Number(process.env.AI_DAILY_LIMIT || 12)),
     "Daily generation limit reached",
@@ -27,13 +40,13 @@ export async function completion(
     : "llama-3.3-70b-instruct-fp8-fast";
   const r = await fetch(
     "https://api.cloudflare.com/client/v4/accounts/" +
-      process.env.CF_ACCOUNT +
+      account +
       "/ai/run/@cf/meta/" +
       model,
     {
       method: "POST",
       headers: {
-        Authorization: "Bearer " + process.env.CF_TOKEN,
+        Authorization: "Bearer " + token,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({

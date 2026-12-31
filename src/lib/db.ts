@@ -218,6 +218,7 @@ export function snapshot(s: State, m: Member, practice = false): ClientState {
   });
   return {
     ...data,
+    releases: !practice && (m.email === admin || m.ship) ? s.releases : undefined,
     bio,
     me: strip(m),
     members: m.email === admin || m.email === owner ? s.members.map(strip) : [],
@@ -232,6 +233,7 @@ export function snapshot(s: State, m: Member, practice = false): ClientState {
     microsoftReady,
     live: !practice && live(s),
     hosted: process.env.VERCEL === "1",
+    productionReleases: process.env.VERCEL_ENV === "production" && !practice,
     shared: sharedWorkspace() && !practice,
     brave: s.searchProviders?.brave ?? !!process.env.BRAVE_KEY,
     serp: s.searchProviders?.serp ?? !!process.env.SERPAPI_KEY,

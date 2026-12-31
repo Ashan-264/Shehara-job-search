@@ -72,7 +72,17 @@ Open **Settings → Scan history → Latest scan breakdown** to see per-source r
 
 BRAVE_KEY enables up to four additional searches per scan, capped at 25 queries per Melbourne day. While the scheduled run is pending, manual and dry runs reserve its four queries. Search results are transient. CF_ACCOUNT and CF_TOKEN enable optional Workers AI writing and independent review after candidate consent. AI_DAILY_LIMIT defaults to 12 requests. CF_UPGRADES=1 separately allows unsupported suggestion text to be sent to Workers AI to match supported settings. Avoid personal information in suggestions. Leave keys unset for local templates and no paid provider calls. Request limits are not billing guarantees. Enforce free-tier limits with each provider.
 
-## In-app releases
+## Production releases
+
+In the hosted Suggestions drawer, a member with Deploy updates access can choose **Build with AI**. Workers AI receives the selected idea and the current public dashboard settings. The release manager reviews the resulting settings before choosing **Test & auto-deploy**. Only the published labels, filters and dashboard settings go into the public repository. Keep personal details out of suggestions and check the labels before publishing.
+
+Try “Count my saved jobs offering sponsorship” or “Group open Melbourne roles with a fit score above 80 by employer”. The builder supports lists, counts, employer breakdowns, combined job filters, and the dashboard settings below. Requests requiring new integrations or changes to application logic need a developer.
+
+Set RELEASE_AI_ACCOUNT and RELEASE_AI_TOKEN for Workers AI in production. The shared daily AI quota applies. Use Vercel Git integration with system environment variables enabled. The GitHub workflow checks the queue every five minutes. GitHub may delay scheduled runs or disable them after 60 days of public repository inactivity. Run **Actions → Dashboard release → Run workflow** on main to check the queue manually. The app verifies the workflow identity and permissions before handing out a job and before publishing.
+
+GitHub Actions validates the settings, generates the panel rules, runs tests, type checks and a production build, then pushes the two dashboard files to main. Vercel deploys automatically. Live status requires the production URL to serve the expected commit and configuration. **Version history → Restore** publishes the selected dashboard in a fresh commit with the same checks. This restores the entire dashboard configuration, preserving unrelated code, applications and account data. A failed deployment can leave a commit on main. Check the linked build log and correct the failed deployment before retrying.
+
+## Standalone local releases
 
 Any member can post in Suggestions. Authorised release managers can choose Implement, inspect the proposed TypeScript and preference changes, then choose Test & deploy. Try “Show Melbourne jobs with at least 80% fit”, “Add a follow-up panel” or “Use a blue accent”. The runner supports saved, follow-up, deadline, interview and location/fit panels, density, colour, dashboard headings, section visibility and default ordering. Unsupported requests need developer review.
 
@@ -86,7 +96,7 @@ Deploy the GitHub project as Next.js on Node 22. The production web app and the 
 - To import an existing local preview, use `node --env-file=.env --import tsx scripts/share-workspace.ts` before restarting the worker. The import requires a separate empty destination, refuses to transfer mailbox credentials and verifies that the encrypted record round-trips. Set WORKSPACE_KEY only when using the shared database.
 - Private builds use FIELDWORK_PROFILE, a server-only base64 gzip JSON profile containing the candidate fields from the private module plus résumé templates for each track. The eight versions use a bitmask for phone, LinkedIn and notes, with placeholders `{{phone}}`, `{{linkedin}}` and `{{notes}}`. Keep this value in production secrets only. Production with a shared key fails closed without the profile.
 - Optional HTTPS sign-in supports separate administrator and candidate access keys. For each, generate a distinct random 32-byte base64url key. Set only its SHA-256 hex digest in HOSTED_ADMIN_HASH or HOSTED_CANDIDATE_HASH on the server. An access key grants the permissions of its account. Never commit or post a key or launcher. Replace the corresponding digest and redeploy to rotate a key. Existing sessions last up to 12 hours. Protect the original like a password. This account has no mailbox grant. Keep ENABLE_SEND off until the candidate completes the live setup.
-- Scheduled searches continue locally at 6 am Melbourne time. In shared mode the worker checks for manual requests every 30 minutes to allow the hosted database to sleep. The local service needs to be online to search. Release suggestions remain available on Vercel. Production releases come from GitHub. The in-app test runner updates the local app only.
+- Scheduled searches continue locally at 6 am Melbourne time. In shared mode the worker checks for manual requests every 30 minutes to allow the hosted database to sleep. The local service needs to be online to search. In shared mode use the production Suggestions drawer for GitHub releases.
 
 ## Deployment and testing
 

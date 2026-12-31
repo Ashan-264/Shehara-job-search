@@ -22,7 +22,8 @@ import {
   sharedWorkspace,
 } from "../src/lib/db";
 import { deployer } from "../src/lib/actions";
-import { propose, preference, diff, generate } from "../src/lib/upgrades";
+import { propose } from "../src/lib/proposal";
+import { preference, diff, generate } from "../src/lib/upgrades";
 import type { State, Suggestion } from "../src/lib/model";
 const path = "src/app/preferences.json",
   host = "127.0.0.1";
@@ -120,6 +121,7 @@ function authorised(s: State, i: Suggestion) {
   return !!m && deployer(m);
 }
 async function tick() {
+  if (sharedWorkspace()) return;
   const item = await db((s) => {
     s.runner = Date.now();
     const x = s.chat?.find((i) =>

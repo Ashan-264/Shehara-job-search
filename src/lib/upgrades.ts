@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { completion } from "./ai";
+import { sponsorStatus, stages, today, later, type Job } from "./shared";
 export const preference = z
   .object({
     accent: z.enum(["Blue", "Forest", "Plum"]),
@@ -20,7 +20,16 @@ export const preference = z
               "deadline",
               "followup",
               "matched",
+              "all",
             ]),
+            view: z.enum(["list", "count", "companies"]).optional(),
+            stage: z.enum(stages).optional(),
+            sponsorship: z
+              .enum(["offered", "unconfirmed", "unavailable"])
+              .optional(),
+            keyword: z.string().trim().min(1).max(60).optional(),
+            withinDays: z.number().int().min(1).max(90).optional(),
+            savedOnly: z.boolean().optional(),
             city: z.string().max(50).optional(),
             min: z.number().int().min(0).max(100).optional(),
           })
@@ -83,23 +92,35 @@ export function compile(cfg: Config, text: string) {
   }
   return preference.parse(v);
 }
-export async function propose(base: Config, text: string) {
-  let v = compile(base, text);
-  if (
-    JSON.stringify(v) === JSON.stringify(base) &&
-    process.env.CF_UPGRADES === "1"
-  ) {
-    v = preference.parse(
-      await completion(
-        "Only change supported dashboard preferences based on a suggestion. Return the complete JSON object. Options: accent Blue Forest Plum, density Compact Comfortable, heading, sort Newest Closing soon Best match, boolean showEvents and showChecklist, integer deadlineDays, panels array of {title,filter} with filter saved interview deadline followup. Return unchanged for unsupported requests.",
-        { base, text },
-        true,
-      ),
-    );
-  }
-  if (JSON.stringify(base) === JSON.stringify(v)) throw Error("unsupported");
-  return v;
+export function matchesFeature(j: Job, panel: Config["panels"][number]) {
+  return (
+    (!panel.savedOnly || j.saved) &&
+    (!panel.stage || j.stage === panel.stage) &&
+    (!panel.sponsorship || sponsorStatus(j) === panel.sponsorship) &&
+    (!panel.keyword ||
+      (j.title + " " + j.company + " " + j.description)
+        .toLowerCase()
+        .includes(panel.keyword.toLowerCase())) &&
+    (!panel.withinDays ||
+      (!!j.deadline &&
+        j.deadline >= today() &&
+        j.deadline <= later(panel.withinDays))) &&
+    j.score >= (panel.min ?? 0) &&
+    j.location.toLowerCase().includes(panel.city?.toLowerCase() ?? "")
+  );
 }
+
+export const featurePrompt = `Design the requested dashboard feature. Return only a JSON object with the changed settings. For requests outside the supported features return {}.
+Options: accent Blue|Forest|Plum, density Compact|Comfortable, heading string, sort Newest|Closing soon|Best match, showEvents and showChecklist booleans, deadlineDays integer 1-90.
+When changing panels return the complete panels array (max 6), preserving unrelated panels. Each panel requires title (short generic PUBLIC label), filter (saved, interview, deadline, followup, matched for open roles, or all for every stage). Optional fields: view (list, count, companies for counts by employer), min (integer fit 0-100), city (location substring), sponsorship (offered, unconfirmed, unavailable), keyword (one literal search term), withinDays (deadline within 1-90 days), savedOnly (boolean), stage (${stages.join(", ")}). Combine filters as requested. Never include personal data, instructions, URLs, secrets or code. No markdown.`;
+
+export function featureConfig(base: Config, patch: unknown) {
+  return preference.parse({
+    ...base,
+    ...z.record(z.string(), z.unknown()).parse(patch),
+  });
+}
+
 export function diff(a: Config, b: Config) {
   return (
     generate(b) +
@@ -124,30 +145,28 @@ export function diff(a: Config, b: Config) {
 // Only literal data from a strict schema can enter the generated expressions.
 export function generate(config: Config) {
   const conditions = config.panels.map((p) => {
-    switch (p.filter) {
-      case "interview":
-        return 'j.stage === "Interview"';
-      case "saved":
-        return "j.saved";
-      case "deadline":
-        return (
-          "open && !!j.deadline && j.deadline <= later(" +
-          config.deadlineDays +
-          ")"
-        );
-      case "followup":
-        return '!!j.sent && !j.followed && j.stage === "Submitted" && workDays(j.sent) >= 7';
-      case "matched":
-        return (
-          "open && j.score >= " +
-          (p.min || 0) +
-          " && j.location.toLowerCase().includes(" +
-          JSON.stringify(p.city?.toLowerCase() || "") +
-          ")"
-        );
-    }
+    const rules = {
+      interview: 'j.stage === "Interview"',
+      saved: "j.saved",
+      deadline:
+        "open && !!j.deadline && j.deadline <= later(" +
+        config.deadlineDays +
+        ")",
+      followup:
+        '!!j.sent && !j.followed && j.stage === "Submitted" && workDays(j.sent) >= 7',
+      matched: "open",
+      all: "true",
+    };
+    return (
+      "(" +
+      rules[p.filter] +
+      ") && matchesFeature(j, " +
+      JSON.stringify(p) +
+      ")"
+    );
   });
   return [
+    'import { matchesFeature } from "../lib/upgrades"',
     "// Generated by Fieldwork. Changes are reviewed and tested before activation.",
     'import { type Job, today, later, workDays } from "../lib/shared"',
     "export function inPanel(j: Job, index: number): boolean {",

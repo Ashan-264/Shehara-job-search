@@ -1,0 +1,40 @@
+name: Dashboard release
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "3-59/5 * * * *"
+permissions:
+  contents: write
+  id-token: write
+concurrency:
+  group: dashboard-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: claim
+        run: node scripts/release.mjs claim
+      - if: steps.claim.outputs.release
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.claim.outputs.release
+        run: |
+          npm ci
+          node --import tsx scripts/dashboard.ts
+          npm test
+          npm run check
+          npm run build
+      - if: steps.claim.outputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.mjs publish
+      - if: failure() && steps.claim.outputs.release
+        run: node scripts/release.mjs failed

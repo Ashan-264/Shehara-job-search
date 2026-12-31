@@ -1147,3 +1147,27 @@ code {
     padding: 8px;
   }
 }
+
+.versions {
+  max-height: 35vh;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.versions summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.versions > div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.versions a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.bubble pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}

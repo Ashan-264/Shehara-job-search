@@ -1,3 +1,5 @@
+import { productionOps, hostedRelease } from "../../../lib/releases";
+import { sharedWorkspace } from "../../../lib/db";
 import { ZodError } from "zod";
 import {
   db,
@@ -23,14 +25,15 @@ export async function POST(req: Request) {
     check(raw.length <= 150000);
     const c = command.parse(JSON.parse(raw));
     check(
-      process.env.VERCEL !== "1" ||
+      (!sharedWorkspace() && process.env.VERCEL !== "1") ||
         !["implement", "deploy", "cancel", "rollback"].includes(c.op),
       "Vercel releases are managed through GitHub.",
     );
     check(!c.practice || preview());
     const read = () =>
       db((s) => snapshot(s, requireMember(s, u), c.practice), c.practice, true);
-    if (c.op === "send") await send(c, u);
+    if (productionOps.includes(c.op)) await hostedRelease(u, c);
+    else if (c.op === "send") await send(c, u);
     else if (c.op === "disconnect") await disconnect(c, u);
     else if (c.op === "checkNylas") {
       const s = await read();

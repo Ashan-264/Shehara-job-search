@@ -134,7 +134,19 @@ export type Suggestion = {
   by?: string;
   base?: string;
 };
+export type Release = {
+  id: string;
+  idea: string;
+  by: string;
+  at: string;
+  config: string;
+  restoredFrom?: string;
+  commit?: string;
+  run?: string;
+  status: "Queued" | "Testing" | "Deploying" | "Live" | "Previous" | "Failed";
+};
 export type State = {
+  releases?: Release[];
   chat?: Suggestion[];
   runner?: number;
   members: Member[];
@@ -246,6 +258,7 @@ export type ClientState = Omit<State, "token" | "nylas" | "jobSearches"> & {
   microsoftReady: boolean;
   live: boolean;
   hosted: boolean;
+  productionReleases?: boolean;
   shared: boolean;
   brave: boolean;
   serp: boolean;

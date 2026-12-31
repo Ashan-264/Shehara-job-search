@@ -260,6 +260,8 @@ export default function App({
         );
       } else if (op === "checkNylas")
         notice("Nylas credentials, callback and Microsoft connector verified.");
+      else if (op === "buildFeature") notice("AI proposal ready for review");
+      else if (["publishFeature","restoreFeature"].includes(op)) notice("Release queued for GitHub Actions");
       else if (!["read", "switch", "star", "suggest"].includes(op))
         notice(
           op === "scan"
