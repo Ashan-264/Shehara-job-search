@@ -186,6 +186,11 @@ export type State = {
 };
 export const canEdit = (m: Member) => m.active && m.role !== "Viewer";
 export const dailyTarget = 20;
+// Filter listings before ranking. Saved roles and application history use their own views.
+export function matchesJobTitle(title: string, excluded: string[] = []) {
+  const words = title.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  return !excluded.some((term) => words.includes(term.toLowerCase()));
+}
 // Older records were only accepted with a positive sponsorship quote.
 export function sponsorStatus(j: Pick<Job, "quote" | "sponsorStatus">) {
   return j.sponsorStatus ?? (j.quote ? "offered" : "unconfirmed");

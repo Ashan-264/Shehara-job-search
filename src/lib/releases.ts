@@ -8,6 +8,7 @@ import {
   preference,
   featureConfig,
   featurePrompt,
+  titleExclusion,
   type Config,
 } from "./upgrades";
 
@@ -59,7 +60,8 @@ export function queue(s: State, m: Member, c: Cmd) {
     check(
       c.op === "publishFeature" &&
         idea.status === "Review" &&
-        idea.patch && idea.patch.startsWith("{") &&
+        idea.patch &&
+        idea.patch.startsWith("{") &&
         idea.patch === c.value,
       "Review the latest proposal first.",
     );
@@ -122,16 +124,18 @@ export async function hostedRelease(u: Identity, c: Cmd) {
   );
   let result: Config;
   try {
-    result = featureConfig(
-      current,
-      await requestModel(
-        featurePrompt,
-        { base: current, text },
-        false,
-        process.env.RELEASE_AI_ACCOUNT,
-        process.env.RELEASE_AI_TOKEN,
-      ),
-    );
+    result =
+      titleExclusion(current, text) ??
+      featureConfig(
+        current,
+        await requestModel(
+          featurePrompt,
+          { base: current, text },
+          false,
+          process.env.RELEASE_AI_ACCOUNT,
+          process.env.RELEASE_AI_TOKEN,
+        ),
+      );
   } catch (e) {
     if (e instanceof Problem) throw e;
     throw new Problem(
@@ -211,12 +215,20 @@ export function advance(
       );
       return null;
     }
+    const validated = preference.safeParse(JSON.parse(release.config));
+    if (!validated.success) {
+      fail(
+        "This proposal uses an unsupported filter. Build it again to review the updated settings.",
+      );
+      return null;
+    }
     release.at = new Date().toISOString();
     release.run = run;
     release.status = "Testing";
+    if (!release.restoredFrom) idea.status = "Testing";
     return {
       id: release.id,
-      config: preference.parse(JSON.parse(release.config)),
+      config: validated.data,
     };
   }
   check(release.run === run && msg.id === release.id);
@@ -227,6 +239,7 @@ export function advance(
   if (msg.op === "approve") {
     check(release.status === "Testing" && permitted && head === sha());
     release.status = "Deploying";
+    if (!release.restoredFrom) idea.status = "Deploying";
     release.commit = msg.commit;
     return null;
   }

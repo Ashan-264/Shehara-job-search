@@ -360,7 +360,7 @@ export function Ideas({
         Share an improvement with the team.{" "}
         {s.hosted || s.shared
           ? manage
-            ? "Build a dashboard feature from an idea. Workers AI receives the selected suggestion and current dashboard settings."
+            ? "Build a dashboard feature from an idea. For AI requests, Cloudflare sends the selected suggestion and dashboard settings to Llama 3.3 70B."
             : "Release managers can turn ideas into dashboard features."
           : ship
             ? "You can review and deploy changes."
@@ -435,10 +435,22 @@ export function Ideas({
       {manage && active && (
         <p role="status">
           {active.status === "Queued"
-            ? "Waiting for GitHub Actions. The queue is checked every five minutes and can take longer."
+            ? "Waiting for a GitHub runner. Tests have yet to start."
             : active.status === "Testing"
               ? "GitHub is testing the dashboard and building the app."
-              : "Waiting for Vercel to serve the new version."}
+              : "Waiting for Vercel to serve the new version."}{" "}
+          <a
+            href={
+              repo +
+              (active.run
+                ? "/actions/runs/" + active.run
+                : "/actions/workflows/release.yml")
+            }
+            target="_blank"
+            rel="noreferrer"
+          >
+            {active.run ? "View build log" : "View GitHub queue"} ↗
+          </a>
         </p>
       )}
       <div className="thread">
@@ -466,7 +478,11 @@ export function Ideas({
               {i.author} · {new Date(i.at).toLocaleString()}
             </small>
             <p>{i.text}</p>
-            <b>{i.status}</b>
+            <b>
+              {active?.idea === i.id && !active.restoredFrom
+                ? active.status
+                : i.status}
+            </b>
             {["Live", "Rolled back"].includes(i.status) && (
               <button onClick={() => location.reload()}>
                 Reload updated workspace
@@ -486,35 +502,40 @@ export function Ideas({
                     Build with AI
                   </button>
                 )}
-                {i.status === "Review" && i.patch && i.patch.startsWith("{") && i.base && (
-                  <>
-                    <h4>Proposed dashboard changes</h4>
-                    <DashboardDiff base={i.base} patch={i.patch} />
-                    <p>
-                      These settings and labels will be public on GitHub. Remove
-                      personal details before publishing.
-                    </p>
-                    <div className="toolbar">
-                      <button
-                        className="primary"
-                        disabled={!!active}
-                        onClick={() => {
-                          if (
-                            confirm(
-                              "Publish these settings to GitHub and deploy automatically after tests pass?",
+                {i.status === "Review" &&
+                  i.patch &&
+                  i.patch.startsWith("{") &&
+                  i.base && (
+                    <>
+                      <h4>Proposed dashboard changes</h4>
+                      <DashboardDiff base={i.base} patch={i.patch} />
+                      <p>
+                        These settings and labels will be public on GitHub.
+                        Remove personal details before publishing.
+                      </p>
+                      <div className="toolbar">
+                        <button
+                          className="primary"
+                          disabled={!!active}
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Publish these settings to GitHub and deploy automatically after tests pass?",
+                              )
                             )
-                          )
-                            run("publishFeature", i.patch, i.id);
-                        }}
-                      >
-                        Test & auto-deploy
-                      </button>
-                      <button onClick={() => run("discardFeature", null, i.id)}>
-                        Discard
-                      </button>
-                    </div>
-                  </>
-                )}
+                              run("publishFeature", i.patch, i.id);
+                          }}
+                        >
+                          Test & auto-deploy
+                        </button>
+                        <button
+                          onClick={() => run("discardFeature", null, i.id)}
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    </>
+                  )}
               </>
             )}
             {ship && !s.hosted && !s.shared && i.patch && (

@@ -48,6 +48,7 @@ import {
 import {
   canEdit,
   dailyPicks,
+  matchesJobTitle,
   dailyTarget,
   sponsorLabels,
   sponsorStatus,
@@ -261,7 +262,8 @@ export default function App({
       } else if (op === "checkNylas")
         notice("Nylas credentials, callback and Microsoft connector verified.");
       else if (op === "buildFeature") notice("AI proposal ready for review");
-      else if (["publishFeature","restoreFeature"].includes(op)) notice("Release queued for GitHub Actions");
+      else if (["publishFeature", "restoreFeature"].includes(op))
+        notice("Release queued for GitHub Actions");
       else if (!["read", "switch", "star", "suggest"].includes(op))
         notice(
           op === "scan"
@@ -334,7 +336,7 @@ export default function App({
     scrollTo(0, 0);
   };
   const j = s.jobs.find((x) => x.id === selected);
-  const active = s.jobs
+  const openJobs = s.jobs
     .filter(
       (j) =>
         !j.sent &&
@@ -342,8 +344,11 @@ export default function App({
         (!j.deadline || j.deadline >= today()),
     )
     .sort(rankJobs);
+  const excluded =
+    "excludeTitleWords" in prefs ? (prefs.excludeTitleWords as string[]) : [];
+  const active = openJobs.filter((job) => matchesJobTitle(job.title, excluded));
   const { picks, fresh } = dailyPicks(active);
-  const pending = active.filter((j) => j.stage === "Draft"),
+  const pending = openJobs.filter((j) => j.stage === "Draft"),
     sent = s.jobs.filter((j) => j.sent),
     events = s.events
       .filter((e) => e.date >= today())
@@ -467,7 +472,9 @@ export default function App({
         ? pending
         : tab === "Daily picks"
           ? picks
-          : active
+          : tab === "Saved"
+            ? openJobs
+            : active
   )
     .filter(
       (x) =>
@@ -837,9 +844,11 @@ export default function App({
                       onChange={(e) => R(e.target.value)}
                     >
                       <option value="">All locations</option>
-                      {[...new Set(active.map((j) => j.location))].map((x) => (
-                        <option key={x}>{x}</option>
-                      ))}
+                      {[...new Set(openJobs.map((j) => j.location))].map(
+                        (x) => (
+                          <option key={x}>{x}</option>
+                        ),
+                      )}
                     </select>
                     <select
                       aria-label="Sponsorship"

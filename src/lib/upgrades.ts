@@ -9,6 +9,16 @@ export const preference = z
     showChecklist: z.boolean(),
     sort: z.enum(["Best match", "Newest", "Closing soon"]),
     deadlineDays: z.number().int().min(1).max(90),
+    excludeTitleWords: z
+      .array(
+        z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(/^[\p{L}\p{N}]{1,40}$/u),
+      )
+      .max(20)
+      .optional(),
     panels: z
       .array(
         z
@@ -27,7 +37,7 @@ export const preference = z
             sponsorship: z
               .enum(["offered", "unconfirmed", "unavailable"])
               .optional(),
-            keyword: z.string().trim().min(1).max(60).optional(),
+            keyword: z.string().trim().min(1).max(60).regex(/^[^-]/).optional(),
             withinDays: z.number().int().min(1).max(90).optional(),
             savedOnly: z.boolean().optional(),
             city: z.string().max(50).optional(),
@@ -111,6 +121,7 @@ export function matchesFeature(j: Job, panel: Config["panels"][number]) {
 }
 
 export const featurePrompt = `Design the requested dashboard feature. Return only a JSON object with the changed settings. For requests outside the supported features return {}.
+To hide jobs by title from the active feed and daily picks, set the top-level excludeTitleWords array of lowercase whole words. Preserve earlier exclusions. For example {"excludeTitleWords":["manager"]}. Use [] to clear the exclusions. Never create a panel for this request. A minus-prefixed keyword is invalid.
 Options: accent Blue|Forest|Plum, density Compact|Comfortable, heading string, sort Newest|Closing soon|Best match, showEvents and showChecklist booleans, deadlineDays integer 1-90.
 When changing panels return the complete panels array (max 6), preserving unrelated panels. Each panel requires title (short generic PUBLIC label), filter (saved, interview, deadline, followup, matched for open roles, or all for every stage). Optional fields: view (list, count, companies for counts by employer), min (integer fit 0-100), city (location substring), sponsorship (offered, unconfirmed, unavailable), keyword (one literal search term), withinDays (deadline within 1-90 days), savedOnly (boolean), stage (${stages.join(", ")}). Combine filters as requested. Never include personal data, instructions, URLs, secrets or code. No markdown.`;
 
@@ -119,6 +130,18 @@ export function featureConfig(base: Config, patch: unknown) {
     ...base,
     ...z.record(z.string(), z.unknown()).parse(patch),
   });
+}
+
+// Explicit title exclusions have a single meaning, even if the model proposes a keyword search.
+export function titleExclusion(base: Config, suggestion: string) {
+  const request = suggestion.toLowerCase().trim().replace(/\s+/g, " ");
+  const match = request.match(
+    /^(?:exclude|hide|filter out) (?:all )?(?:jobs|roles|listings) (?:with|containing) ["“']?([\p{L}\p{N}]+)["”']? (?:in (?:the |their )?)?(?:job )?(?:title|name)s?[.!]?$/u,
+  );
+  if (!match) return;
+  const words = new Set(base.excludeTitleWords);
+  words.add(match[1]);
+  return featureConfig(base, { excludeTitleWords: [...words] });
 }
 
 export function diff(a: Config, b: Config) {

@@ -3,7 +3,62 @@ import test from "node:test";
 import { practiceState } from "../src/lib/db";
 import { command, change } from "../src/lib/actions";
 import { queue, advance, current } from "../src/lib/releases";
-import { featureConfig, matchesFeature, generate } from "../src/lib/upgrades";
+import {
+  featureConfig,
+  matchesFeature,
+  generate,
+  titleExclusion,
+} from "../src/lib/upgrades";
+import { matchesJobTitle, dailyPicks } from "../src/lib/shared";
+
+test("exclude a word from open job titles before selecting daily picks", () => {
+  const base = { ...current, excludeTitleWords: ["director"] };
+  const config = titleExclusion(base, "Hide roles with Senior in the title")!;
+  assert.deepEqual(
+    titleExclusion(base, "Exclude jobs with manager name")?.excludeTitleWords,
+    ["director", "manager"],
+  );
+  assert.deepEqual(config.excludeTitleWords, ["director", "senior"]);
+  assert.deepEqual(config.panels, base.panels);
+  assert.equal(
+    matchesJobTitle("SENIOR Planner", config.excludeTitleWords),
+    false,
+  );
+  assert.equal(
+    matchesJobTitle("Planner (Senior)", config.excludeTitleWords),
+    false,
+  );
+  assert.equal(
+    matchesJobTitle("Seniority Officer", config.excludeTitleWords),
+    true,
+  );
+  const day = "2026-12-31";
+  const job = {
+    ...practiceState().jobs[0],
+    found: day,
+    deadline: day,
+    stage: "Draft" as const,
+    sent: undefined,
+    description: "Reports to a senior planner",
+  };
+  const jobs = ["Senior Planner", "Planner"].map((title) => ({
+    ...job,
+    title,
+  }));
+  const visible = jobs.filter((j) =>
+    matchesJobTitle(j.title, config.excludeTitleWords),
+  );
+  assert.deepEqual(
+    dailyPicks(visible, day).picks.map((j) => j.title),
+    ["Planner"],
+  );
+  assert.throws(() =>
+    featureConfig(base, {
+      panels: [{ title: "All", filter: "all", keyword: "-senior" }],
+    }),
+  );
+  assert.equal(matchesJobTitle("Senior Planner", []), true);
+});
 
 test("AI panels combine filters and reject arbitrary source", () => {
   const panel = {
@@ -63,6 +118,7 @@ test("only the reviewed version can be released, confirmed and restored", () => 
   assert.equal(base.commit, before);
   assert.throws(() => queue(s, manager, cmd));
   const job = advance(s, "123", before, { op: "claim" })!;
+  assert.equal(idea.status, "Testing");
   assert.deepEqual(job.config, config);
   assert.equal(advance(s, "124", before, { op: "claim" }), null);
   const approve = { op: "approve", id: version.id, commit: after } as const;
@@ -71,6 +127,7 @@ test("only the reviewed version can be released, confirmed and restored", () => 
   assert.throws(() => advance(s, "123", before, approve));
   manager.active = true;
   advance(s, "123", before, approve);
+  assert.equal(idea.status, "Deploying");
   assert.throws(() =>
     advance(s, "123", before, { op: "live", id: version.id }),
   );
